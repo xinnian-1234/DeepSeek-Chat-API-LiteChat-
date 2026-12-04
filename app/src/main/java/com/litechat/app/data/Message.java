@@ -36,6 +36,7 @@ public class Message {
     /** Transient label shown while the server is searching. */
     public String searchStatus = "";
     public final List<Source> sources = new ArrayList<>();
+    public final List<Attachment> attachments = new ArrayList<>();
 
     public Message(String role) {
         this.id = UUID.randomUUID().toString();
@@ -57,6 +58,10 @@ public class Message {
 
     public boolean hasSources() {
         return !sources.isEmpty();
+    }
+
+    public boolean hasAttachments() {
+        return !attachments.isEmpty();
     }
 
     public boolean hasUsage() {
@@ -116,6 +121,11 @@ public class Message {
             arr.put(s.toJson());
         }
         o.put("sources", arr);
+        JSONArray files = new JSONArray();
+        for (Attachment a : attachments) {
+            files.put(a.toJson());
+        }
+        o.put("attachments", files);
         return o;
     }
 
@@ -146,6 +156,15 @@ public class Message {
                 JSONObject so = arr.optJSONObject(i);
                 if (so != null) {
                     m.addSource(Source.fromJson(so));
+                }
+            }
+        }
+        JSONArray files = o.optJSONArray("attachments");
+        if (files != null) {
+            for (int i = 0; i < files.length(); i++) {
+                JSONObject fo = files.optJSONObject(i);
+                if (fo != null) {
+                    m.attachments.add(Attachment.fromJson(fo));
                 }
             }
         }

@@ -1,13 +1,17 @@
 package com.litechat.app.ui;
 
 import android.app.AlertDialog;
+import android.content.ClipData;
 import android.content.Intent;
+import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Build;
+import android.provider.OpenableColumns;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -28,36 +32,54 @@ import android.view.animation.DecelerateInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.litechat.app.R;
+import com.litechat.app.data.Attachment;
 import com.litechat.app.data.ChatStore;
 import com.litechat.app.data.Conversation;
 import com.litechat.app.data.Message;
 import com.litechat.app.data.Prefs;
 import com.litechat.app.net.DeepSeekClient;
+import com.litechat.app.util.ImageUtils;
 import com.litechat.app.util.Ui;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.net.URL;
 import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Single-activity, dependency-free DeepSeek chat client.
  * Designed to feel close to the official mobile chat while staying small and transparent.
  */
 public class MainActivity extends android.app.Activity implements MessageBubbleView.Listener {
-    private static final String VERSION = "1.1.0";
+    private static final String VERSION = "1.2.0";
+    private static final int REQ_PICK_IMAGES = 4101;
+    private static final int REQ_PICK_FILES = 4102;
+    private static final int MAX_ATTACHMENTS = 6;
     private static final String API_KEY_URL = "https://platform.deepseek.com/api_keys";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final DeepSeekClient client = new DeepSeekClient();
+    private final ExecutorService fileExecutor = Executors.newSingleThreadExecutor();
+    private final List<Attachment> pendingAttachments = new ArrayList<>();
+    private final List<DeepSeekClient.Call> uploadCalls = new ArrayList<>();
+    private boolean uploading;
+    private boolean preparingAttachments;
+    private int uploadGeneration;
 
     private Prefs prefs;
     private ChatStore store;
@@ -93,6 +115,12 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
     private LinearLayout composerCard;
     private EditText input;
     private ImageButton sendBtn;
+    private ImageButton attachBtn;
+    private HorizontalScrollView pendingScroll;
+    private LinearLayout pendingBar;
+    private LinearLayout uploadStatusRow;
+    private TextView uploadStatusText;
+    private ProgressBar uploadProgress;
     private LinearLayout thinkingChip;
     private ImageView thinkingIcon;
     private TextView thinkingLabel;
@@ -529,6 +557,35 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
         bottomArea.addView(composerCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        pendingScroll = new HorizontalScrollView(this);
+        pendingScroll.setHorizontalScrollBarEnabled(false);
+        pendingScroll.setFillViewport(false);
+        pendingScroll.setVisibility(View.GONE);
+        pendingBar = new LinearLayout(this);
+        pendingBar.setOrientation(LinearLayout.HORIZONTAL);
+        pendingBar.setGravity(Gravity.CENTER_VERTICAL);
+        pendingBar.setPadding(dp(3), dp(3), dp(3), dp(1));
+        pendingScroll.addView(pendingBar, new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        composerCard.addView(pendingScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        uploadStatusRow = new LinearLayout(this);
+        uploadStatusRow.setOrientation(LinearLayout.HORIZONTAL);
+        uploadStatusRow.setGravity(Gravity.CENTER_VERTICAL);
+        uploadStatusRow.setPadding(dp(10), dp(4), dp(10), dp(2));
+        uploadStatusRow.setVisibility(View.GONE);
+        uploadProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+        uploadProgress.setIndeterminate(true);
+        uploadStatusRow.addView(uploadProgress, new LinearLayout.LayoutParams(dp(14), dp(14)));
+        uploadStatusText = Ui.text(this, "", 11f, col(R.color.text_secondary), Typeface.NORMAL);
+        LinearLayout.LayoutParams usp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        usp.leftMargin = dp(7);
+        uploadStatusRow.addView(uploadStatusText, usp);
+        composerCard.addView(uploadStatusRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         input = new EditText(this);
         input.setHint("给 LiteChat 发送消息");
         input.setHintTextColor(col(R.color.text_tertiary));
@@ -570,6 +627,19 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
         rp.topMargin = dp(2);
         composerCard.addView(row, rp);
+
+        attachBtn = Ui.iconButton(this, R.drawable.ic_attach,
+                col(R.color.text_secondary), "添加图片或文件");
+        attachBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
+        attachBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showAttachDialog();
+            }
+        });
+        LinearLayout.LayoutParams attachParams = new LinearLayout.LayoutParams(dp(34), dp(32));
+        attachParams.rightMargin = dp(4);
+        row.addView(attachBtn, attachParams);
 
         thinkingChip = new LinearLayout(this);
         thinkingChip.setOrientation(LinearLayout.HORIZONTAL);
@@ -650,6 +720,7 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
 
         refreshThinkingChip();
         refreshSearchChip();
+        refreshPendingAttachments();
         updateComposerState();
     }
 
@@ -713,27 +784,528 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
         }
     }
 
+    private void showAttachDialog() {
+        if (streaming || uploading || preparingAttachments) {
+            return;
+        }
+        Ui.hideKeyboard(this);
+        new AlertDialog.Builder(this)
+                .setTitle("添加内容")
+                .setItems(new String[]{
+                        "图片（JPEG / PNG / WebP / GIF）",
+                        "文件（PDF / Word / PPT / 文本 / 表格）"
+                }, new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        if (which == 0) {
+                            pickAttachments(true);
+                        } else {
+                            pickAttachments(false);
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void pickAttachments(boolean images) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        if (images) {
+            intent.setType("image/*");
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                    "image/jpeg", "image/png", "image/gif", "image/webp"
+            });
+        } else {
+            intent.setType("*/*");
+        }
+        try {
+            startActivityForResult(Intent.createChooser(intent,
+                    images ? "选择图片" : "选择文件"), images ? REQ_PICK_IMAGES : REQ_PICK_FILES);
+        } catch (Exception e) {
+            Ui.toast(this, "无法打开系统文件选择器");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null) {
+            return;
+        }
+        if (requestCode != REQ_PICK_IMAGES && requestCode != REQ_PICK_FILES) {
+            return;
+        }
+        List<Uri> uris = new ArrayList<>();
+        ClipData clip = data.getClipData();
+        if (clip != null) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri uri = clip.getItemAt(i).getUri();
+                if (uri != null) {
+                    uris.add(uri);
+                }
+            }
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+        if (uris.isEmpty()) {
+            return;
+        }
+        prepareAttachments(uris, requestCode == REQ_PICK_IMAGES);
+    }
+
+    private void prepareAttachments(final List<Uri> uris, final boolean imageRequest) {
+        final int generation = ++uploadGeneration;
+        preparingAttachments = true;
+        showUploadStatus("正在读取附件…");
+        updateComposerState();
+        fileExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                final List<Attachment> added = new ArrayList<>();
+                String error = null;
+                for (Uri uri : uris) {
+                    if (pendingAttachments.size() + added.size() >= MAX_ATTACHMENTS) {
+                        error = "最多添加 " + MAX_ATTACHMENTS + " 个附件";
+                        break;
+                    }
+                    try {
+                        Attachment attachment = copyAttachment(uri, imageRequest);
+                        if (attachment != null) {
+                            added.add(attachment);
+                        }
+                    } catch (Exception e) {
+                        error = e.getMessage() == null ? "附件读取失败" : e.getMessage();
+                    }
+                }
+                final String finalError = error;
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (generation != uploadGeneration) {
+                            return;
+                        }
+                        preparingAttachments = false;
+                        pendingAttachments.addAll(added);
+                        hideUploadStatus();
+                        refreshPendingAttachments();
+                        updateComposerState();
+                        if (finalError != null) {
+                            Ui.toast(MainActivity.this, finalError);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private Attachment copyAttachment(Uri uri, boolean imageRequest) throws Exception {
+        String displayName = "附件";
+        long declaredSize = -1;
+        Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(uri,
+                    new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE},
+                    null, null, null);
+            if (cursor != null && cursor.moveToFirst()) {
+                int nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                int sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE);
+                if (nameIndex >= 0) {
+                    displayName = cursor.getString(nameIndex);
+                }
+                if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
+                    declaredSize = cursor.getLong(sizeIndex);
+                }
+            }
+        } finally {
+            if (cursor != null) {
+                cursor.close();
+            }
+        }
+        if (displayName == null || displayName.trim().isEmpty()) {
+            displayName = "附件";
+        }
+        String mime = getContentResolver().getType(uri);
+        if (mime == null) {
+            mime = "";
+        }
+        String ext = extensionOf(displayName);
+        if (ext.isEmpty()) {
+            ext = extensionFromMime(mime);
+        }
+        boolean image = mime.startsWith("image/") || isImageExt(ext);
+        if (imageRequest && !image) {
+            throw new Exception("所选文件不是支持的图片");
+        }
+        if (image) {
+            if (!isImageExt(ext) && !mime.startsWith("image/")) {
+                throw new Exception("仅支持 JPEG / PNG / GIF / WebP 图片");
+            }
+            if (ext.isEmpty()) {
+                ext = mime.contains("png") ? "png" : mime.contains("gif") ? "gif"
+                        : mime.contains("webp") ? "webp" : "jpg";
+            }
+            if (!(ext.equals("jpg") || ext.equals("jpeg") || ext.equals("png")
+                    || ext.equals("gif") || ext.equals("webp"))) {
+                throw new Exception("仅支持 JPEG / PNG / GIF / WebP 图片");
+            }
+            if (declaredSize > 32L * 1024 * 1024) {
+                throw new Exception("图片不能超过 32 MB");
+            }
+            if (mime.isEmpty()) {
+                mime = ext.equals("png") ? "image/png" : ext.equals("gif") ? "image/gif"
+                        : ext.equals("webp") ? "image/webp" : "image/jpeg";
+            }
+        } else {
+            if (!isSupportedFileExt(ext)) {
+                throw new Exception("暂不支持这种文件类型");
+            }
+            if (isParsedDocExt(ext)) {
+                if (declaredSize > 100L * 1024 * 1024) {
+                    throw new Exception("文档不能超过 100 MB");
+                }
+                mime = mime.isEmpty() ? mimeForExt(ext) : mime;
+            } else {
+                if (declaredSize > 32L * 1024 * 1024) {
+                    throw new Exception("该类型文件不能超过 32 MB");
+                }
+                mime = mime.isEmpty() ? "application/octet-stream" : mime;
+            }
+        }
+
+        File dir = new File(getFilesDir(), "attachments");
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            throw new Exception("无法创建附件目录");
+        }
+        String localName = java.util.UUID.randomUUID().toString()
+                + (ext.isEmpty() ? "" : "." + ext);
+        File target = new File(dir, localName);
+        long maxBytes = image ? 32L * 1024 * 1024
+                : (isParsedDocExt(ext) ? 100L * 1024 * 1024 : 32L * 1024 * 1024);
+        InputStream in = getContentResolver().openInputStream(uri);
+        if (in == null) {
+            throw new Exception("无法读取附件");
+        }
+        long total = 0;
+        FileOutputStream out = new FileOutputStream(target);
+        byte[] buffer = new byte[32 * 1024];
+        int read;
+        try {
+            while ((read = in.read(buffer)) != -1) {
+                total += read;
+                if (total > maxBytes) {
+                    throw new Exception("附件超过大小限制");
+                }
+                out.write(buffer, 0, read);
+            }
+        } finally {
+            try {
+                in.close();
+            } catch (Exception ignored) {
+            }
+            out.close();
+        }
+        if (total == 0) {
+            target.delete();
+            throw new Exception("附件为空");
+        }
+        String purpose;
+        if (image) {
+            purpose = "user_data";
+        } else if (isParsedDocExt(ext)) {
+            purpose = "rich_layout_recognition";
+        } else {
+            purpose = "user_data";
+        }
+        return new Attachment(localName, displayName, mime,
+                image ? Attachment.KIND_IMAGE : Attachment.KIND_FILE, purpose, total);
+    }
+
+    private static String extensionOf(String name) {
+        if (name == null) {
+            return "";
+        }
+        int dot = name.lastIndexOf('.');
+        if (dot < 0 || dot + 1 >= name.length()) {
+            return "";
+        }
+        return name.substring(dot + 1).toLowerCase(Locale.ROOT);
+    }
+
+    private String extensionFromMime(String mime) {
+        if (mime == null) {
+            return "";
+        }
+        if (mime.contains("jpeg")) return "jpg";
+        if (mime.contains("png")) return "png";
+        if (mime.contains("gif")) return "gif";
+        if (mime.contains("webp")) return "webp";
+        if (mime.contains("pdf")) return "pdf";
+        if (mime.contains("wordprocessingml")) return "docx";
+        if (mime.contains("msword")) return "doc";
+        if (mime.contains("presentationml")) return "pptx";
+        if (mime.contains("spreadsheetml")) return "xlsx";
+        if (mime.contains("json")) return "json";
+        if (mime.startsWith("text/")) return "txt";
+        return "";
+    }
+
+    private static boolean isImageExt(String ext) {
+        return "jpg".equals(ext) || "jpeg".equals(ext) || "png".equals(ext)
+                || "gif".equals(ext) || "webp".equals(ext);
+    }
+
+    private static boolean isParsedDocExt(String ext) {
+        return "pdf".equals(ext) || "doc".equals(ext) || "docx".equals(ext)
+                || "ppt".equals(ext) || "pptx".equals(ext);
+    }
+
+    private static boolean isSupportedFileExt(String ext) {
+        if (isImageExt(ext) || isParsedDocExt(ext)) {
+            return true;
+        }
+        switch (ext) {
+            case "txt": case "md": case "markdown": case "csv": case "json":
+            case "xml": case "html": case "htm": case "log": case "sql":
+            case "py": case "java": case "kt": case "js": case "ts": case "c":
+            case "cpp": case "h": case "hpp": case "go": case "rs": case "rb":
+            case "php": case "sh": case "yaml": case "yml": case "ini":
+            case "conf": case "xls": case "xlsx": case "epub": case "mobi":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static String mimeForExt(String ext) {
+        switch (ext) {
+            case "pdf": return "application/pdf";
+            case "doc": return "application/msword";
+            case "docx": return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+            case "ppt": return "application/vnd.ms-powerpoint";
+            case "pptx": return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+            default: return "application/octet-stream";
+        }
+    }
+
+    private void refreshPendingAttachments() {
+        if (pendingBar == null) {
+            return;
+        }
+        pendingBar.removeAllViews();
+        if (pendingAttachments.isEmpty()) {
+            pendingScroll.setVisibility(View.GONE);
+            return;
+        }
+        pendingScroll.setVisibility(View.VISIBLE);
+        for (final Attachment attachment : pendingAttachments) {
+            View item = attachment.isImage()
+                    ? pendingImageView(attachment) : pendingFileView(attachment);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            p.rightMargin = dp(6);
+            pendingBar.addView(item, p);
+        }
+    }
+
+    private View pendingImageView(final Attachment attachment) {
+        FrameLayout frame = new FrameLayout(this);
+        ImageView image = new ImageView(this);
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        image.setBackground(Ui.round(col(R.color.surface_alt), dp(10)));
+        image.setClipToOutline(true);
+        Bitmap bitmap = ImageUtils.thumbnail(attachment.localFile(this), 180);
+        if (bitmap != null) {
+            image.setImageBitmap(bitmap);
+        } else {
+            image.setImageResource(R.drawable.ic_image);
+            image.setColorFilter(col(R.color.text_tertiary));
+        }
+        frame.addView(image, new FrameLayout.LayoutParams(dp(54), dp(54)));
+        ImageButton remove = removeButton();
+        remove.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (uploading || preparingAttachments) {
+                    return;
+                }
+                pendingAttachments.remove(attachment);
+                refreshPendingAttachments();
+                updateComposerState();
+            }
+        });
+        FrameLayout.LayoutParams rp = new FrameLayout.LayoutParams(dp(19), dp(19));
+        rp.gravity = Gravity.TOP | Gravity.END;
+        frame.addView(remove, rp);
+        return frame;
+    }
+
+    private View pendingFileView(final Attachment attachment) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(9), dp(5), dp(4), dp(5));
+        row.setBackground(Ui.round(col(R.color.surface_alt), dp(10),
+                col(R.color.border), Math.max(1, dp(0.6f))));
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.drawable.ic_file);
+        icon.setColorFilter(col(R.color.accent));
+        row.addView(icon, new LinearLayout.LayoutParams(dp(16), dp(16)));
+        TextView name = Ui.text(this, attachment.displayName, 11f,
+                col(R.color.text_primary), Typeface.NORMAL);
+        name.setMaxWidth(dp(130));
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        np.leftMargin = dp(6);
+        row.addView(name, np);
+        ImageButton remove = removeButton();
+        remove.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (uploading || preparingAttachments) {
+                    return;
+                }
+                pendingAttachments.remove(attachment);
+                refreshPendingAttachments();
+                updateComposerState();
+            }
+        });
+        row.addView(remove, new LinearLayout.LayoutParams(dp(25), dp(25)));
+        return row;
+    }
+
+    private ImageButton removeButton() {
+        ImageButton remove = new ImageButton(this);
+        remove.setImageResource(R.drawable.ic_close);
+        remove.setColorFilter(col(R.color.text_secondary));
+        remove.setBackground(Ui.round(col(R.color.surface), dp(10)));
+        remove.setPadding(dp(4), dp(4), dp(4), dp(4));
+        remove.setContentDescription("移除附件");
+        return remove;
+    }
+
+    private void showUploadStatus(String text) {
+        if (uploadStatusRow == null) {
+            return;
+        }
+        uploadStatusText.setText(text);
+        uploadStatusRow.setVisibility(View.VISIBLE);
+    }
+
+    private void hideUploadStatus() {
+        if (uploadStatusRow != null) {
+            uploadStatusRow.setVisibility(View.GONE);
+        }
+    }
+
+    private void uploadAttachmentsAndSend(final String text) {
+        final int generation = ++uploadGeneration;
+        uploading = true;
+        updateComposerState();
+        refreshPendingAttachments();
+        uploadNext(generation, text, 0);
+    }
+
+    private void uploadNext(final int generation, final String text, final int startIndex) {
+        if (generation != uploadGeneration || !uploading) {
+            return;
+        }
+        int index = startIndex;
+        while (index < pendingAttachments.size()
+                && pendingAttachments.get(index).fileId != null
+                && !pendingAttachments.get(index).fileId.isEmpty()) {
+            index++;
+        }
+        if (index >= pendingAttachments.size()) {
+            uploading = false;
+            uploadCalls.clear();
+            hideUploadStatus();
+            updateComposerState();
+            sendPromptNow(text);
+            return;
+        }
+        final Attachment attachment = pendingAttachments.get(index);
+        final File file = attachment.localFile(this);
+        if (file == null || !file.isFile()) {
+            uploading = false;
+            hideUploadStatus();
+            updateComposerState();
+            Ui.toast(this, "附件文件不存在，请重新添加");
+            return;
+        }
+        showUploadStatus("正在上传并解析附件 " + (index + 1) + "/" + pendingAttachments.size() + "…");
+        final int position = index;
+        DeepSeekClient.Call call = client.uploadFile(prefs.apiKey(), prefs.baseUrl(),
+                file, attachment.displayName, attachment.mime, attachment.purpose,
+                new DeepSeekClient.UploadListener() {
+                    @Override
+                    public void onSuccess(String fileId) {
+                        if (generation != uploadGeneration || !uploading) {
+                            return;
+                        }
+                        attachment.fileId = fileId;
+                        refreshPendingAttachments();
+                        uploadNext(generation, text, position + 1);
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        if (generation != uploadGeneration) {
+                            return;
+                        }
+                        uploading = false;
+                        uploadCalls.clear();
+                        hideUploadStatus();
+                        updateComposerState();
+                        Ui.toast(MainActivity.this, message);
+                    }
+                });
+        uploadCalls.add(call);
+    }
+
+    private void cancelPendingUploads() {
+        uploadGeneration++;
+        uploading = false;
+        preparingAttachments = false;
+        for (DeepSeekClient.Call call : uploadCalls) {
+            call.cancel();
+        }
+        uploadCalls.clear();
+        hideUploadStatus();
+    }
+
     private void updateComposerState() {
         if (sendBtn == null) {
             return;
         }
         boolean hasText = input != null && !input.getText().toString().trim().isEmpty();
-        sendBtn.setEnabled(streaming || hasText);
+        boolean hasAttachments = !pendingAttachments.isEmpty();
+        boolean busy = uploading || preparingAttachments;
+        boolean canSend = !busy && (hasText || hasAttachments);
+        sendBtn.setEnabled(streaming || canSend);
         sendBtn.setImageResource(streaming ? R.drawable.ic_stop : R.drawable.ic_send);
         int onAccent = Ui.isDark(this) ? 0xFF10131A : Color.WHITE;
-        sendBtn.setColorFilter(streaming || hasText ? onAccent : col(R.color.text_tertiary));
+        boolean active = streaming || canSend;
+        sendBtn.setColorFilter(active ? onAccent : col(R.color.text_tertiary));
         Ui.clickableRound(sendBtn,
-                streaming || hasText ? col(R.color.accent) : col(R.color.surface_alt),
-                dp(19), Ui.withAlpha(streaming || hasText ? onAccent : col(R.color.text_tertiary), 0.12f));
-        sendBtn.setAlpha(streaming || hasText ? 1f : 0.85f);
+                active ? col(R.color.accent) : col(R.color.surface_alt),
+                dp(19), Ui.withAlpha(active ? onAccent : col(R.color.text_tertiary), 0.12f));
+        sendBtn.setAlpha(active ? 1f : 0.85f);
         sendBtn.setContentDescription(streaming ? "停止生成" : "发送消息");
+        if (attachBtn != null) {
+            attachBtn.setEnabled(!streaming && !busy);
+            attachBtn.setAlpha(streaming || busy ? 0.45f : 1f);
+        }
         if (thinkingChip != null) {
-            thinkingChip.setEnabled(!streaming);
-            thinkingChip.setAlpha(streaming ? 0.55f : 1f);
+            thinkingChip.setEnabled(!streaming && !busy);
+            thinkingChip.setAlpha(streaming || busy ? 0.55f : 1f);
         }
         if (searchChip != null) {
-            searchChip.setEnabled(!streaming);
-            searchChip.setAlpha(streaming ? 0.55f : 1f);
+            searchChip.setEnabled(!streaming && !busy);
+            searchChip.setAlpha(streaming || busy ? 0.55f : 1f);
         }
     }
 
@@ -765,6 +1337,9 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
         if (streaming) {
             stopStreaming(false);
         }
+        cancelPendingUploads();
+        pendingAttachments.clear();
+        refreshPendingAttachments();
         conversation = c;
         Message lastAssistant = null;
         for (int i = c.messages.size() - 1; i >= 0; i--) {
@@ -832,6 +1407,9 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
         if (streaming) {
             stopStreaming(false);
         }
+        cancelPendingUploads();
+        pendingAttachments.clear();
+        refreshPendingAttachments();
         conversation = null;
         store.setCurrentId(null);
         closeDrawer();
@@ -845,7 +1423,9 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
             return;
         }
         String text = raw.trim();
-        if (text.isEmpty() || streaming) {
+        boolean hasAttachments = !pendingAttachments.isEmpty();
+        if ((text.isEmpty() && !hasAttachments) || streaming || uploading
+                || preparingAttachments) {
             return;
         }
         if (prefs.apiKey().isEmpty()) {
@@ -853,6 +1433,19 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
             showSettings(true);
             return;
         }
+        if (hasAttachments) {
+            uploadAttachmentsAndSend(text);
+            return;
+        }
+        sendPromptNow(text);
+    }
+
+    private void sendPromptNow(String text) {
+        if (streaming) {
+            return;
+        }
+        final List<Attachment> attached = new ArrayList<>(pendingAttachments);
+        boolean hasAttachments = !attached.isEmpty();
         if (conversation == null) {
             conversation = store.create(currentModel());
         }
@@ -861,9 +1454,14 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
         boolean first = conversation.messages.isEmpty();
         Message user = new Message(Message.ROLE_USER);
         user.content = text;
+        user.attachments.addAll(attached);
         conversation.messages.add(user);
         if (first || conversation.title == null || conversation.title.equals("新对话")) {
-            conversation.title = ChatStore.makeTitle(text);
+            String titleSource = text;
+            if (titleSource.isEmpty() && !attached.isEmpty()) {
+                titleSource = attached.get(0).displayName;
+            }
+            conversation.title = ChatStore.makeTitle(titleSource);
         }
         Message assistant = new Message(Message.ROLE_ASSISTANT);
         assistant.model = model;
@@ -875,6 +1473,8 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
         store.touch(conversation);
         store.saveAsync();
         input.setText("");
+        pendingAttachments.clear();
+        refreshPendingAttachments();
         Ui.hideKeyboard(this);
         input.clearFocus();
         autoScroll = true;
@@ -1076,7 +1676,7 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
                 continue;
             }
             if (m.isUser()) {
-                if (!m.content.trim().isEmpty()) {
+                if (!m.content.trim().isEmpty() || m.hasAttachments()) {
                     out.add(m);
                 }
             } else if (!m.content.trim().isEmpty()
@@ -1101,10 +1701,22 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
     }
 
     private String currentModel() {
-        if (webSearch) {
+        if (webSearch || !pendingAttachments.isEmpty() || conversationHasAttachments()) {
             return Prefs.MODEL_FLASH;
         }
         return deepThink ? Prefs.MODEL_REASONER : Prefs.MODEL_CHAT;
+    }
+
+    private boolean conversationHasAttachments() {
+        if (conversation == null) {
+            return false;
+        }
+        for (Message message : conversation.messages) {
+            if (message.hasAttachments()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // --------------------------------------------------------------------- message actions
@@ -1134,6 +1746,8 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
         if (index < 0) {
             return;
         }
+        boolean hadAttachments = conversationHasAttachments()
+                || (index > 0 && conversation.messages.get(index - 1).hasAttachments());
         while (conversation.messages.size() > index) {
             conversation.messages.remove(conversation.messages.size() - 1);
         }
@@ -1144,9 +1758,9 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
             return;
         }
         String oldModel = old.model == null || old.model.isEmpty() ? currentModel() : old.model;
-        boolean search = old.webSearch || Prefs.MODEL_FLASH.equals(oldModel);
+        boolean search = old.webSearch;
         boolean think = old.deepThink || Prefs.MODEL_REASONER.equals(oldModel);
-        String model = search ? Prefs.MODEL_FLASH
+        String model = (search || hadAttachments) ? Prefs.MODEL_FLASH
                 : (think ? Prefs.MODEL_REASONER : Prefs.MODEL_CHAT);
         webSearch = search;
         deepThink = think;
@@ -2243,6 +2857,8 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
 
     @Override
     protected void onDestroy() {
+        cancelPendingUploads();
+        fileExecutor.shutdownNow();
         handler.removeCallbacksAndMessages(null);
         if (streaming) {
             if (streamMessage != null && streamMessage.status == Message.STATUS_STREAMING) {
@@ -2267,6 +2883,11 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
         }
         if (drawerOpen) {
             closeDrawer();
+            return;
+        }
+        if (uploading || preparingAttachments) {
+            cancelPendingUploads();
+            updateComposerState();
             return;
         }
         if (streaming) {

@@ -9,14 +9,18 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.litechat.app.R;
+import com.litechat.app.data.Attachment;
 import com.litechat.app.data.Message;
+import com.litechat.app.util.ImageUtils;
 import com.litechat.app.util.Ui;
 
+import java.io.File;
 import java.text.NumberFormat;
 import java.util.Locale;
 
@@ -78,32 +82,119 @@ public class MessageBubbleView extends LinearLayout {
     }
 
     private void renderUser() {
-        LinearLayout row = new LinearLayout(context);
-        row.setOrientation(HORIZONTAL);
-        row.setGravity(Gravity.END);
-        row.setLayoutParams(new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+        LinearLayout column = new LinearLayout(context);
+        column.setOrientation(VERTICAL);
+        column.setGravity(Gravity.END);
+        column.setLayoutParams(new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView bubble = new TextView(context);
-        bubble.setText(message.content == null ? "" : message.content.trim());
-        bubble.setTextSize(16f);
-        bubble.setTextColor(context.getColor(R.color.text_primary));
-        bubble.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
-        bubble.setIncludeFontPadding(false);
-        bubble.setLineSpacing(Ui.dp(context, 6), 1f);
-        bubble.setTextIsSelectable(true);
-        bubble.setPadding(Ui.dp(context, 14), Ui.dp(context, 10),
-                Ui.dp(context, 14), Ui.dp(context, 10));
-        bubble.setBackground(Ui.roundCorners(context.getColor(R.color.user_bubble),
-                Ui.dp(context, 18), Ui.dp(context, 18), Ui.dp(context, 5), Ui.dp(context, 18)));
-        int max = (int) (context.getResources().getDisplayMetrics().widthPixels * 0.82f);
-        bubble.setMaxWidth(max);
-        row.addView(bubble, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        addView(row, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+        if (message.hasAttachments()) {
+            addUserAttachments(column);
+        }
+        String text = message.content == null ? "" : message.content.trim();
+        if (!text.isEmpty()) {
+            TextView bubble = new TextView(context);
+            bubble.setText(text);
+            bubble.setTextSize(16f);
+            bubble.setTextColor(context.getColor(R.color.text_primary));
+            bubble.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+            bubble.setIncludeFontPadding(false);
+            bubble.setLineSpacing(Ui.dp(context, 6), 1f);
+            bubble.setTextIsSelectable(true);
+            bubble.setPadding(Ui.dp(context, 14), Ui.dp(context, 10),
+                    Ui.dp(context, 14), Ui.dp(context, 10));
+            bubble.setBackground(Ui.roundCorners(context.getColor(R.color.user_bubble),
+                    Ui.dp(context, 18), Ui.dp(context, 18), Ui.dp(context, 5), Ui.dp(context, 18)));
+            int max = (int) (context.getResources().getDisplayMetrics().widthPixels * 0.82f);
+            bubble.setMaxWidth(max);
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (message.hasAttachments()) {
+                bp.topMargin = Ui.dp(context, 6);
+            }
+            column.addView(bubble, bp);
+        }
+        addView(column, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         View bottom = new View(context);
         addView(bottom, new LayoutParams(1, Ui.dp(context, 19)));
+    }
+
+    private void addUserAttachments(LinearLayout column) {
+        java.util.List<Attachment> images = new java.util.ArrayList<>();
+        java.util.List<Attachment> files = new java.util.ArrayList<>();
+        for (Attachment attachment : message.attachments) {
+            if (attachment.isImage()) {
+                images.add(attachment);
+            } else {
+                files.add(attachment);
+            }
+        }
+        if (!images.isEmpty()) {
+            android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(context);
+            scroll.setHorizontalScrollBarEnabled(false);
+            scroll.setFillViewport(true);
+            LinearLayout row = new LinearLayout(context);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.END);
+            for (Attachment attachment : images) {
+                FrameLayout frame = new FrameLayout(context);
+                ImageView image = new ImageView(context);
+                image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                image.setBackground(Ui.round(context.getColor(R.color.surface_alt), Ui.dp(context, 12)));
+                image.setClipToOutline(true);
+                File file = attachment.localFile(context);
+                android.graphics.Bitmap bitmap = ImageUtils.thumbnail(file, 360);
+                if (bitmap != null) {
+                    image.setImageBitmap(bitmap);
+                } else {
+                    image.setImageResource(R.drawable.ic_image);
+                    image.setColorFilter(context.getColor(R.color.text_tertiary));
+                }
+                frame.addView(image, new FrameLayout.LayoutParams(Ui.dp(context, 72), Ui.dp(context, 72)));
+                LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(
+                        Ui.dp(context, 72), Ui.dp(context, 72));
+                fp.leftMargin = Ui.dp(context, 6);
+                row.addView(frame, fp);
+            }
+            scroll.addView(row, new android.widget.HorizontalScrollView.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            column.addView(scroll, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        for (Attachment attachment : files) {
+            LinearLayout chip = new LinearLayout(context);
+            chip.setOrientation(LinearLayout.HORIZONTAL);
+            chip.setGravity(Gravity.CENTER_VERTICAL);
+            chip.setPadding(Ui.dp(context, 10), Ui.dp(context, 7),
+                    Ui.dp(context, 11), Ui.dp(context, 7));
+            chip.setBackground(Ui.round(context.getColor(R.color.surface_alt), Ui.dp(context, 10),
+                    context.getColor(R.color.border), Math.max(1, Ui.dp(context, 0.6f))));
+            ImageView icon = new ImageView(context);
+            icon.setImageResource(R.drawable.ic_file);
+            icon.setColorFilter(context.getColor(R.color.accent));
+            chip.addView(icon, new LinearLayout.LayoutParams(Ui.dp(context, 16), Ui.dp(context, 16)));
+            LinearLayout texts = new LinearLayout(context);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tp.leftMargin = Ui.dp(context, 7);
+            chip.addView(texts, tp);
+            TextView name = Ui.medium(context, attachment.displayName, 11.5f,
+                    context.getColor(R.color.text_primary));
+            name.setMaxWidth(Ui.dp(context, 220));
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            texts.addView(name);
+            TextView meta = Ui.text(context, ImageUtils.formatSize(attachment.size),
+                    9.5f, context.getColor(R.color.text_tertiary), Typeface.NORMAL);
+            texts.addView(meta);
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cp.topMargin = Ui.dp(context, 4);
+            cp.gravity = Gravity.END;
+            column.addView(chip, cp);
+        }
     }
 
     private void renderAssistant(boolean lastAssistant) {

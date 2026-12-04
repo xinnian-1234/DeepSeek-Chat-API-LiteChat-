@@ -4,6 +4,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
+import com.litechat.app.data.Attachment;
 import com.litechat.app.data.Message;
 import com.litechat.app.data.Prefs;
 
@@ -12,6 +13,8 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -22,6 +25,7 @@ import java.net.URL;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -54,6 +58,12 @@ public final class DeepSeekClient {
 
     public interface TestListener {
         void onResult(boolean ok, String message);
+    }
+
+    public interface UploadListener {
+        void onSuccess(String fileId);
+
+        void onError(String message);
     }
 
     public static final class Usage {
@@ -123,6 +133,144 @@ public final class DeepSeekClient {
         return call;
     }
 
+    public Call uploadFile(String apiKey, String baseUrl, File file, String filename,
+                           String mime, String purpose, final UploadListener listener) {
+        final Call call = new Call();
+        final String key = apiKey == null ? "" : apiKey.trim();
+        final String base = trimSlash(baseUrl);
+        final String safeMime = mime == null || mime.isEmpty()
+                ? "application/octet-stream" : mime;
+        final String safeName = escapeFilename(filename);
+        final String safePurpose = purpose == null ? "user_data" : purpose;
+        POOL.execute(new Runnable() {
+            @Override
+            public void run() {
+                HttpURLConnection conn = null;
+                try {
+                    if (call.isCancelled()) {
+                        return;
+                    }
+                    if (key.isEmpty()) {
+                        postUploadError(call, listener, "尚未配置 API Key，请先前往设置填写。");
+                        return;
+                    }
+                    if (file == null || !file.isFile()) {
+                        postUploadError(call, listener, "附件文件不存在。");
+                        return;
+                    }
+                    String boundary = "----LiteChat" + UUID.randomUUID().toString().replace("-", "");
+                    String head = "--" + boundary + "\r\n"
+                            + "Content-Disposition: form-data; name=\"purpose\"\r\n\r\n"
+                            + safePurpose + "\r\n"
+                            + "--" + boundary + "\r\n"
+                            + "Content-Disposition: form-data; name=\"file\"; filename=\""
+                            + safeName + "\"\r\n"
+                            + "Content-Type: " + safeMime + "\r\n\r\n";
+                    String tail = "\r\n--" + boundary + "--\r\n";
+                    byte[] headBytes = head.getBytes(StandardCharsets.UTF_8);
+                    byte[] tailBytes = tail.getBytes(StandardCharsets.UTF_8);
+                    long length = headBytes.length + file.length() + tailBytes.length;
+
+                    URL url = new URL(base + "/files");
+                    conn = (HttpURLConnection) url.openConnection();
+                    call.connection = conn;
+                    conn.setRequestMethod("POST");
+                    conn.setConnectTimeout(CONNECT_TIMEOUT);
+                    conn.setReadTimeout(300_000);
+                    conn.setDoOutput(true);
+                    conn.setFixedLengthStreamingMode(length);
+                    conn.setRequestProperty("Content-Type",
+                            "multipart/form-data; boundary=" + boundary);
+                    conn.setRequestProperty("Accept", "application/json");
+                    conn.setRequestProperty("Authorization", "Bearer " + key);
+                    conn.setRequestProperty("User-Agent", "LiteChat/1.2 (Android)");
+
+                    OutputStream out = conn.getOutputStream();
+                    out.write(headBytes);
+                    FileInputStream in = new FileInputStream(file);
+                    byte[] buffer = new byte[16 * 1024];
+                    int read;
+                    while (!call.isCancelled() && (read = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, read);
+                    }
+                    in.close();
+                    out.write(tailBytes);
+                    out.flush();
+                    out.close();
+                    if (call.isCancelled()) {
+                        return;
+                    }
+
+                    int code = conn.getResponseCode();
+                    String response = readAll(code >= 200 && code < 300
+                            ? conn.getInputStream() : conn.getErrorStream(), 64 * 1024);
+                    if (code < 200 || code >= 300) {
+                        postUploadError(call, listener, httpMessage(code, extractError(response)));
+                        return;
+                    }
+                    JSONObject obj = new JSONObject(response);
+                    String id = obj.optString("id", "");
+                    if (id.isEmpty()) {
+                        postUploadError(call, listener, "文件上传成功，但服务端没有返回 file_id。");
+                        return;
+                    }
+                    final String fileId = id;
+                    MAIN.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!call.isCancelled()) {
+                                listener.onSuccess(fileId);
+                            }
+                        }
+                    });
+                } catch (SocketTimeoutException e) {
+                    postUploadError(call, listener, "文件上传或解析超时，请稍后重试。");
+                } catch (UnknownHostException e) {
+                    postUploadError(call, listener, "无法解析服务器地址，请检查网络。");
+                } catch (SSLException e) {
+                    postUploadError(call, listener, "安全连接失败，请检查网络环境。");
+                } catch (IOException e) {
+                    if (!call.isCancelled()) {
+                        Log.w(TAG, "upload error", e);
+                        postUploadError(call, listener, "文件上传失败，请检查网络后重试。");
+                    }
+                } catch (Exception e) {
+                    if (!call.isCancelled()) {
+                        Log.e(TAG, "upload error", e);
+                        postUploadError(call, listener, "文件上传失败：" + shortMessage(e));
+                    }
+                } finally {
+                    if (conn != null) {
+                        conn.disconnect();
+                    }
+                }
+            }
+        });
+        return call;
+    }
+
+    private static String escapeFilename(String name) {
+        String n = name == null || name.trim().isEmpty() ? "attachment" : name.trim();
+        n = n.replace("\\", "_").replace("\"", "_")
+                .replace("\r", "").replace("\n", "");
+        return n.length() > 180 ? n.substring(0, 180) : n;
+    }
+
+    private void postUploadError(final Call call, final UploadListener listener,
+                                 final String message) {
+        if (call.isCancelled()) {
+            return;
+        }
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!call.isCancelled()) {
+                    listener.onError(message);
+                }
+            }
+        });
+    }
+
     private void stream(Call call, String key, String base, String model, boolean webSearch,
                         boolean deepThink, JSONArray messages, final Listener listener) {
         HttpURLConnection conn = null;
@@ -155,6 +303,8 @@ public final class DeepSeekClient {
                 search.put("type", "deepseek_web_search");
                 tools.put(search);
                 body.put("tools", tools);
+            }
+            if (webSearch || Prefs.MODEL_FLASH.equals(model)) {
                 JSONObject thinking = new JSONObject();
                 thinking.put("type", deepThink ? "enabled" : "disabled");
                 body.put("thinking", thinking);
@@ -520,15 +670,42 @@ public final class DeepSeekClient {
             }
             if (history != null) {
                 for (Message m : history) {
-                    if (m == null || m.content == null || m.content.trim().isEmpty()) {
+                    if (m == null) {
                         continue;
                     }
                     if (!Message.ROLE_USER.equals(m.role) && !Message.ROLE_ASSISTANT.equals(m.role)) {
                         continue;
                     }
+                    boolean hasText = m.content != null && !m.content.trim().isEmpty();
+                    boolean hasFiles = m.isUser() && m.hasAttachments();
+                    if (!hasText && !hasFiles) {
+                        continue;
+                    }
                     JSONObject o = new JSONObject();
                     o.put("role", m.role);
-                    o.put("content", m.content);
+                    if (hasFiles) {
+                        JSONArray content = new JSONArray();
+                        if (hasText) {
+                            JSONObject text = new JSONObject();
+                            text.put("type", "text");
+                            text.put("text", m.content);
+                            content.put(text);
+                        }
+                        for (Attachment a : m.attachments) {
+                            if (a.fileId != null && !a.fileId.isEmpty()) {
+                                JSONObject file = new JSONObject();
+                                file.put("type", "file");
+                                file.put("file_id", a.fileId);
+                                content.put(file);
+                            }
+                        }
+                        if (content.length() == 0) {
+                            continue;
+                        }
+                        o.put("content", content);
+                    } else {
+                        o.put("content", m.content);
+                    }
                     if (includeReasoning && Message.ROLE_ASSISTANT.equals(m.role)
                             && m.reasoning != null && !m.reasoning.trim().isEmpty()) {
                         // Requests carrying tools require prior reasoning to be sent back.

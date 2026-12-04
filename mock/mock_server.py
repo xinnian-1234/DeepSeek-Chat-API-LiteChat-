@@ -4,9 +4,12 @@
 It supports:
   * deepseek-chat / deepseek-reasoner streams
   * deepseek-flash + deepseek_web_search server tools, citations and search events
+  * Files API uploads and chat requests containing file/image blocks
 """
 import json
+import re
 import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -52,8 +55,6 @@ CONTENT = """# 杭州周末两日游
 
 > 小提示：周末西湖周边人多，建议地铁出行，并用 `杭州地铁` App 查看实时线路。
 
-如果想加一点仪式感，可以在湖边留一小时，什么都不做：
-
 ```python
 spots = ["断桥", "曲院风荷", "灵隐寺", "小河直街"]
 for spot in spots:
@@ -63,30 +64,24 @@ for spot in spots:
 祝你玩得开心！[查看更多杭州攻略](https://www.gotrip.hk/hangzhou/)"""
 
 SEARCH_REASONING = (
-    "用户想了解杭州本周末的天气和活动，这类信息有时效性，需要联网确认。"
-    "我先搜索杭州周末天气和近期活动，再根据来源整理成可执行的建议。"
+    "用户的问题具有时效性，需要联网确认。"
+    "我先搜索相关信息，再根据来源整理成可执行的建议。"
 )
 
-SEARCH_CONTENT = """# 杭州本周末：天气与活动
+SEARCH_CONTENT = """# 联网搜索示例
 
-我联网查了一下，这个周末杭州以**多云到晴**为主，白天适合逛西湖，但早晚温差较大，建议带一件薄外套。
+我已收到搜索请求。这是 LiteChat 本地 mock 返回的演示结果。
 
 ## 可以这样安排
 
-- **周六上午**：断桥—白堤—孤山，避开中午人流高峰
-- **周六下午**：灵隐寺与飞来峰，结束后去河坊街吃晚饭
-- **周日上午**：小河直街和拱宸桥，逛运河边的小店
-- **周日下午**：城市阳台看江景，返程
+- **第一天**：城市漫步，避开中午人流高峰
+- **第二天**：博物馆和本地餐饮
+- 出发前确认预约、天气和交通信息
 
-## 需要注意
+> 这个回答只用于测试界面和协议，不是真实搜索结果。
 
-- 西湖景区周末实行部分交通管制，优先地铁 + 步行
-- 灵隐寺需要提前预约，建议出发前在官方渠道确认
-- 最近杭州可能有阵雨，带一把折叠伞更稳妥
+以上信息来自公开网络，出行前建议查看官方最新通知。"""
 
-以上天气和活动信息来自公开网络，出行前建议再看一眼官方最新通知。"""
-
-# Clearly fictional demo sources. Do not present these screenshots as real search results.
 SEARCH_SOURCES = [
     {
         "type": "url",
@@ -102,14 +97,19 @@ SEARCH_SOURCES = [
         "snippet": "这是一个本地 mock 生成的示例搜索结果。",
         "site_name": "Example Events",
     },
-    {
-        "type": "url",
-        "url": "https://example.com/demo-transit",
-        "title": "示例来源：出行提示",
-        "snippet": "这是一个本地 mock 生成的示例搜索结果。",
-        "site_name": "Example Transit",
-    },
 ]
+
+ATTACHMENT_CONTENT = """# 附件已收到
+
+这是 LiteChat 本地 mock 对附件的演示回复。真实应用会把图片或文档上传到
+DeepSeek Files API，然后把 `file_id` 放进 Chat Completions 的 `file` 内容块。
+
+- 已收到图片或文件附件
+- 可以基于图片、PDF、Word、PPT、文本或表格继续提问
+- 真实内容理解需要连接真实 DeepSeek API Key
+
+如果你在真实 API 下看到这段文字，说明连接到了本地 mock，而不是官方服务。
+"""
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -135,7 +135,11 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": {"message": "not found"}})
 
     def do_POST(self):
-        if self.path.rstrip("/") != "/chat/completions":
+        path = self.path.rstrip("/")
+        if path == "/files":
+            self._handle_file_upload()
+            return
+        if path != "/chat/completions":
             self._json(404, {"error": {"message": "not found"}})
             return
         length = int(self.headers.get("Content-Length", "0"))
@@ -155,6 +159,7 @@ class Handler(BaseHTTPRequestHandler):
         tools = request.get("tools") or []
         search_enabled = any(t.get("type") == "deepseek_web_search" for t in tools)
         thinking = (request.get("thinking") or {}).get("type") == "enabled"
+        has_files = self._has_files(request.get("messages") or [])
 
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -162,7 +167,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Connection", "keep-alive")
         self.end_headers()
         try:
-            if model == "deepseek-flash" and search_enabled:
+            if has_files:
+                self._stream_text(model, ATTACHMENT_CONTENT, thinking)
+            elif model == "deepseek-flash" and search_enabled:
                 self._stream_search(model, thinking)
             elif model == "deepseek-reasoner":
                 for piece in chunks(REASONING, 14):
@@ -182,6 +189,57 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    def _handle_file_upload(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length)
+        text = raw.decode("utf-8", "replace")
+        purpose = "user_data"
+        match = re.search(r'name="purpose"\r\n\r\n([^\r\n]+)', text)
+        if match:
+            purpose = match.group(1).strip()
+        filename = "attachment"
+        match = re.search(r'filename="([^"]+)"', text)
+        if match:
+            filename = match.group(1)
+        file_id = "file-api-mock-" + uuid.uuid4().hex[:16]
+        with open(LOG_FILE, "a", encoding="utf-8") as fh:
+            fh.write("UPLOAD filename=%s purpose=%s bytes=%s id=%s\n"
+                     % (filename, purpose, length, file_id))
+        body = json.dumps({
+            "id": file_id,
+            "object": "file",
+            "bytes": length,
+            "created_at": int(time.time()),
+            "filename": filename,
+            "purpose": purpose,
+        }, ensure_ascii=False).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    @staticmethod
+    def _has_files(messages):
+        for message in messages:
+            content = message.get("content")
+            if isinstance(content, list):
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "file":
+                        return True
+        return False
+
+    def _stream_text(self, model, text, thinking):
+        if thinking:
+            for piece in chunks("已收到附件，我正在读取其中的内容并整理回复。", 12):
+                self._chunk({"reasoning_content": piece}, model)
+                time.sleep(0.035)
+        time.sleep(0.4)
+        for piece in chunks(text, 10):
+            self._chunk({"content": piece}, model)
+            time.sleep(0.025)
+        self._chunk({}, model, finish="stop", usage=self._usage())
 
     def _stream_search(self, model, thinking):
         if thinking:
@@ -206,10 +264,6 @@ class Handler(BaseHTTPRequestHandler):
             "sources": SEARCH_SOURCES,
         }, model=model)
         time.sleep(0.25)
-        if thinking:
-            for piece in chunks("搜索完成，我整理一下官方来源和出行建议。", 8):
-                self._chunk({"reasoning_content": piece}, model)
-                time.sleep(0.03)
         for piece in chunks(SEARCH_CONTENT, 10):
             self._chunk({"content": piece}, model)
             time.sleep(0.03)
@@ -232,12 +286,6 @@ class Handler(BaseHTTPRequestHandler):
                 "title": "示例来源：周末天气",
                 "start_index": 0,
                 "end_index": 18,
-            }},
-            {"type": "url_citation", "url_citation": {
-                "url": "https://example.com/demo-events",
-                "title": "示例来源：周末活动",
-                "start_index": 20,
-                "end_index": 40,
             }},
         ]
         self._chunk({"server_tool_calls": server_calls, "annotations": annotations},
