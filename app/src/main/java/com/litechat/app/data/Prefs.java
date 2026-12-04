@@ -1,0 +1,105 @@
+package com.litechat.app.data;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+/** Local, non-exported configuration. The API key never leaves this device except to the chosen API. */
+public final class Prefs {
+    private static final String FILE = "litechat";
+    private static final String KEY_API = "api_key";
+    private static final String KEY_BASE = "base_url";
+    private static final String KEY_PROMPT = "system_prompt";
+    private static final String KEY_DEEP = "deep_think";
+    private static final String KEY_SEARCH = "web_search";
+    private static final String KEY_ONBOARDED = "onboarded";
+
+    public static final String DEFAULT_BASE = "https://api.deepseek.com";
+    public static final String MODEL_CHAT = "deepseek-chat";
+    public static final String MODEL_REASONER = "deepseek-reasoner";
+    public static final String MODEL_FLASH = "deepseek-flash";
+
+    private final SharedPreferences sp;
+
+    public Prefs(Context context) {
+        sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE);
+    }
+
+    public String apiKey() {
+        return sp.getString(KEY_API, "").trim();
+    }
+
+    public void setApiKey(String value) {
+        sp.edit().putString(KEY_API, value == null ? "" : value.trim()).apply();
+    }
+
+    public String baseUrl() {
+        String v = sp.getString(KEY_BASE, DEFAULT_BASE);
+        if (v == null || v.trim().isEmpty()) {
+            return DEFAULT_BASE;
+        }
+        return normalizeBase(v.trim());
+    }
+
+    public void setBaseUrl(String value) {
+        String v = value == null ? "" : value.trim();
+        if (v.isEmpty()) {
+            v = DEFAULT_BASE;
+        }
+        sp.edit().putString(KEY_BASE, normalizeBase(v)).apply();
+    }
+
+    public String systemPrompt() {
+        return sp.getString(KEY_PROMPT, "");
+    }
+
+    public void setSystemPrompt(String value) {
+        sp.edit().putString(KEY_PROMPT, value == null ? "" : value.trim()).apply();
+    }
+
+    public boolean deepThink() {
+        return sp.getBoolean(KEY_DEEP, false);
+    }
+
+    public void setDeepThink(boolean value) {
+        sp.edit().putBoolean(KEY_DEEP, value).apply();
+    }
+
+    public boolean webSearch() {
+        return sp.getBoolean(KEY_SEARCH, false);
+    }
+
+    public void setWebSearch(boolean value) {
+        sp.edit().putBoolean(KEY_SEARCH, value).apply();
+    }
+
+    public boolean onboarded() {
+        return sp.getBoolean(KEY_ONBOARDED, false);
+    }
+
+    public void setOnboarded(boolean value) {
+        sp.edit().putBoolean(KEY_ONBOARDED, value).apply();
+    }
+
+    public static String normalizeBase(String raw) {
+        String base = raw.trim();
+        while (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        if (base.endsWith("/chat/completions")) {
+            base = base.substring(0, base.length() - "/chat/completions".length());
+        }
+        return base.isEmpty() ? DEFAULT_BASE : base;
+    }
+
+    public String endpoint(String suffix) {
+        return baseUrl() + suffix;
+    }
+
+    public String chatEndpoint() {
+        return endpoint("/chat/completions");
+    }
+
+    public String modelsEndpoint() {
+        return endpoint("/models");
+    }
+}
