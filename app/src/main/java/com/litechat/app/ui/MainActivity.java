@@ -1,11 +1,13 @@
 package com.litechat.app.ui;
 
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.ClipData;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.StateListDrawable;
@@ -66,7 +68,7 @@ import java.util.concurrent.Executors;
  * Designed to feel close to the official mobile chat while staying small and transparent.
  */
 public class MainActivity extends android.app.Activity implements MessageBubbleView.Listener {
-    private static final String VERSION = "1.2.0";
+    private static final String VERSION = "1.2.1";
     private static final int REQ_PICK_IMAGES = 4101;
     private static final int REQ_PICK_FILES = 4102;
     private static final int MAX_ATTACHMENTS = 6;
@@ -88,6 +90,7 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
     private boolean webSearch;
     private boolean streaming;
     private boolean autoScroll = true;
+    private boolean userTouchingChat;
     private boolean uiUpdateScheduled;
     private boolean drawerOpen;
     private boolean settingsOpen;
@@ -491,7 +494,13 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
     }
 
     private void buildChatScroll() {
-        chatScroll = new ScrollView(this);
+        chatScroll = new ChatScrollView(this);
+        ((ChatScrollView) chatScroll).setOnUserTouchListener(new ChatScrollView.OnUserTouchListener() {
+            @Override
+            public void onUserTouch(boolean touching) {
+                userTouchingChat = touching;
+            }
+        });
         chatScroll.setFillViewport(false);
         chatScroll.setClipToPadding(false);
         chatScroll.setVerticalScrollBarEnabled(false);
@@ -509,6 +518,7 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
                 updateScrollState();
             }
         });
+
         chatHost.addView(chatScroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         chatScroll.setVisibility(View.GONE);
@@ -789,23 +799,133 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
             return;
         }
         Ui.hideKeyboard(this);
-        new AlertDialog.Builder(this)
-                .setTitle("添加内容")
-                .setItems(new String[]{
-                        "图片（JPEG / PNG / WebP / GIF）",
-                        "文件（PDF / Word / PPT / 文本 / 表格）"
-                }, new android.content.DialogInterface.OnClickListener() {
+
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCanceledOnTouchOutside(true);
+
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setPadding(dp(18), dp(10), dp(18), dp(12) + barsBottom);
+        sheet.setBackground(Ui.roundCorners(col(R.color.surface),
+                dp(24), dp(24), 0, 0));
+
+        View handle = new View(this);
+        handle.setBackground(Ui.round(col(R.color.border), dp(2)));
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(dp(38), dp(4));
+        hp.gravity = Gravity.CENTER_HORIZONTAL;
+        hp.bottomMargin = dp(14);
+        sheet.addView(handle, hp);
+
+        TextView title = Ui.medium(this, "添加内容", 19f, col(R.color.text_primary));
+        sheet.addView(title);
+        TextView subtitle = Ui.text(this, "图片会直接识别，文档先上传解析，再开始回答。",
+                12f, col(R.color.text_secondary), Typeface.NORMAL);
+        subtitle.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sp.topMargin = dp(5);
+        sp.bottomMargin = dp(14);
+        sheet.addView(subtitle, sp);
+
+        sheet.addView(attachOption(R.drawable.ic_image, "图片",
+                "照片、截图、图表 · JPEG / PNG / GIF / WebP", new View.OnClickListener() {
                     @Override
-                    public void onClick(android.content.DialogInterface dialog, int which) {
-                        if (which == 0) {
-                            pickAttachments(true);
-                        } else {
-                            pickAttachments(false);
-                        }
+                    public void onClick(View v) {
+                        dialog.dismiss();
+                        pickAttachments(true);
                     }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                }), optionParams(0));
+
+        sheet.addView(attachOption(R.drawable.ic_file, "文件",
+                "PDF / Word / PPT / 文本 / 表格 / 电子书", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        dialog.dismiss();
+                        pickAttachments(false);
+                    }
+                }), optionParams(dp(8)));
+
+        TextView cancel = Ui.medium(this, "取消", 14f, col(R.color.text_secondary));
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setPadding(0, dp(12), 0, dp(8));
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        });
+        sheet.addView(cancel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        dialog.setContentView(sheet);
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.setDimAmount(0.45f);
+            window.setGravity(Gravity.BOTTOM);
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        dialog.show();
+        if (window != null) {
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private LinearLayout.LayoutParams optionParams(int topMargin) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p.topMargin = topMargin;
+        return p;
+    }
+
+    private View attachOption(int iconRes, String title, String subtitle,
+                              final View.OnClickListener click) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(11), dp(10), dp(11));
+        row.setBackground(Ui.round(col(R.color.surface_alt), dp(14),
+                col(R.color.border), Math.max(1, dp(0.6f))));
+        row.setClickable(true);
+        row.setFocusable(true);
+        Ui.rippleOverlay(row, dp(14), Ui.withAlpha(col(R.color.accent), 0.10f));
+        row.setOnClickListener(click);
+
+        FrameLayout iconBox = new FrameLayout(this);
+        iconBox.setBackground(Ui.round(col(R.color.accent_soft), dp(11)));
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setColorFilter(col(R.color.accent));
+        FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(dp(21), dp(21));
+        ip.gravity = Gravity.CENTER;
+        iconBox.addView(icon, ip);
+        row.addView(iconBox, new LinearLayout.LayoutParams(dp(42), dp(42)));
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tp.leftMargin = dp(12);
+        row.addView(texts, tp);
+        texts.addView(Ui.medium(this, title, 15f, col(R.color.text_primary)));
+        TextView sub = Ui.text(this, subtitle, 11.5f,
+                col(R.color.text_secondary), Typeface.NORMAL);
+        sub.setSingleLine(true);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams sup = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sup.topMargin = dp(3);
+        texts.addView(sub, sup);
+
+        ImageView chevron = new ImageView(this);
+        chevron.setImageResource(R.drawable.ic_chevron_right);
+        chevron.setColorFilter(col(R.color.text_tertiary));
+        row.addView(chevron, new LinearLayout.LayoutParams(dp(16), dp(16)));
+        return row;
     }
 
     private void pickAttachments(boolean images) {
@@ -1617,7 +1737,9 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
                 return;
             }
             if (streamBubble != null) {
-                streamBubble.render(true);
+                if (!streamBubble.updateStreaming()) {
+                    streamBubble.render(true);
+                }
             }
             if (autoScroll) {
                 scrollToBottom(false);
@@ -1787,21 +1909,39 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
         beginStream(assistant);
     }
 
+    private boolean scrollToBottomScheduled;
+    private boolean pendingScrollAnimate;
+
+    private final Runnable scrollToBottomRunnable = new Runnable() {
+        @Override
+        public void run() {
+            scrollToBottomScheduled = false;
+            if (chatScroll == null || messages == null) {
+                return;
+            }
+            int target = Math.max(0, messages.getHeight() - chatScroll.getHeight());
+            if (pendingScrollAnimate) {
+                chatScroll.smoothScrollTo(0, target);
+            } else {
+                chatScroll.scrollTo(0, target);
+            }
+            pendingScrollAnimate = false;
+        }
+    };
+
     private void scrollToBottom(boolean animate) {
         if (chatScroll == null || messages == null) {
             return;
         }
-        messages.post(new Runnable() {
-            @Override
-            public void run() {
-                int target = Math.max(0, messages.getHeight() - chatScroll.getHeight());
-                if (animate) {
-                    chatScroll.smoothScrollTo(0, target);
-                } else {
-                    chatScroll.scrollTo(0, target);
-                }
-            }
-        });
+        if (animate) {
+            messages.removeCallbacks(scrollToBottomRunnable);
+            scrollToBottomScheduled = false;
+            pendingScrollAnimate = true;
+        } else if (scrollToBottomScheduled) {
+            return;
+        }
+        scrollToBottomScheduled = true;
+        messages.post(scrollToBottomRunnable);
     }
 
     private void updateScrollState() {
@@ -1810,7 +1950,14 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
         }
         int distance = messages.getHeight() - chatScroll.getScrollY() - chatScroll.getHeight();
         boolean atBottom = distance < dp(90);
-        autoScroll = atBottom;
+        if (atBottom) {
+            autoScroll = true;
+        } else if (!streaming) {
+            autoScroll = false;
+        } else if (userTouchingChat && distance > dp(120)) {
+            // Content growth must not cancel auto-follow; only a deliberate drag should.
+            autoScroll = false;
+        }
         if (scrollFab != null) {
             boolean show = !atBottom && chatScroll.getVisibility() == View.VISIBLE
                     && conversation != null && !conversation.isEmpty();
@@ -2895,6 +3042,47 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
             return;
         }
         super.onBackPressed();
+    }
+
+    private static class ChatScrollView extends ScrollView {
+        interface OnUserTouchListener {
+            void onUserTouch(boolean touching);
+        }
+
+        private OnUserTouchListener userTouchListener;
+
+        ChatScrollView(android.content.Context context) {
+            super(context);
+        }
+
+        void setOnUserTouchListener(OnUserTouchListener listener) {
+            userTouchListener = listener;
+        }
+
+        private void reportTouch(android.view.MotionEvent event) {
+            if (userTouchListener == null) {
+                return;
+            }
+            int action = event.getActionMasked();
+            if (action == android.view.MotionEvent.ACTION_DOWN) {
+                userTouchListener.onUserTouch(true);
+            } else if (action == android.view.MotionEvent.ACTION_UP
+                    || action == android.view.MotionEvent.ACTION_CANCEL) {
+                userTouchListener.onUserTouch(false);
+            }
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(android.view.MotionEvent event) {
+            reportTouch(event);
+            return super.onInterceptTouchEvent(event);
+        }
+
+        @Override
+        public boolean onTouchEvent(android.view.MotionEvent event) {
+            reportTouch(event);
+            return super.onTouchEvent(event);
+        }
     }
 
     // --------------------------------------------------------------------- tiny helpers

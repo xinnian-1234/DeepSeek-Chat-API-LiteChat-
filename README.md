@@ -16,6 +16,9 @@ you configure. It is **not affiliated with DeepSeek**.
 - Local conversation history with automatic titles, search sources, and restart recovery
 - Markdown: headings, emphasis, lists, quotes, tables, links, inline code and fenced code
 - Syntax-highlighted code blocks with a copy button
+- Image understanding and document Q&A through the DeepSeek Files API
+- Attach images (JPEG/PNG/GIF/WebP) and documents (PDF, Word, PowerPoint, text,
+  spreadsheets, ebooks), with local previews and multi-turn context
 - Token usage display: total, input, output and cache-hit tokens per answer
 - Local cumulative usage for the current conversation and all local conversations
 - Custom system prompt, API base URL, API key, and connection test
@@ -32,9 +35,10 @@ you configure. It is **not affiliated with DeepSeek**.
 | --- | --- |
 | ![深色搜索](screenshots/04-search-dark.png) | ![深度思考搜索](screenshots/06-deep-search-light.png) |
 
-| Token usage on a real device |  |
+| Token usage on a real device | Attachments on a real device |
 | --- | --- |
-| ![用量显示](screenshots/08-usage-phone.png) | The usage row comes from the API's `usage` object. Settings shows local cumulative totals. |
+| ![用量显示](screenshots/08-usage-phone.png) | ![图片与文件](screenshots/09-attachments-phone.png) |
+| The usage row comes from the API's `usage` object. Settings shows local cumulative totals. | Images and documents are uploaded to the Files API before the chat request. |
 
 The screenshots use the local mock server. Source titles and answers shown in them are
 fictional demo data.
@@ -53,7 +57,7 @@ The default endpoint is `https://api.deepseek.com`.
 Download or build an APK and install it:
 
 ```bash
-adb install -r LiteChat-1.1.0.apk
+adb install -r LiteChat-1.2.1.apk
 ```
 
 The package name is `com.litechat.app`.
@@ -145,11 +149,42 @@ from API `usage` fields; they are **not** an account balance or a price quote. I
 OpenAI-compatible gateway omits usage, the row is not shown. Requests set
 `stream_options.include_usage = true`; DeepSeek also includes usage in the final SSE chunk.
 
+## Images and files
+
+The composer's paperclip button opens an in-app attachment sheet for choosing an image or a
+file; the actual file selection uses Android's system document picker (SAF). Up to six
+attachments can be added to one message.
+
+![附件选择](screenshots/10-attachment-sheet.png)
+
+| Kind | Formats | Upload purpose |
+| --- | --- | --- |
+| Image | JPEG, PNG, GIF, WebP | `user_data` |
+| Document | PDF, DOC, DOCX, PPT, PPTX | `rich_layout_recognition` (text + figures) |
+| Text / data | TXT, MD, CSV, JSON, XML, source code | `user_data` |
+| Sheets / ebooks | XLS, XLSX, EPUB, MOBI | `user_data` |
+
+Each attachment is copied into the app's private files directory for previews and history,
+then uploaded with `POST /files`. The returned `file_id` is inserted into the user message as
+a `{"type":"file","file_id":"..."}` content block, and the request uses `deepseek-flash`.
+Local copies let sent images and file chips render after a restart. A document is parsed
+during upload, so the first send can take longer; the composer shows an upload/parse status.
+
+Multi-turn conversations keep the `file_id` blocks in the message history, so follow-up
+questions about the same image or document remain in context and continue to use
+`deepseek-flash`.
+
+Uploaded files remain in the provider account after a local conversation is deleted. There is
+no download endpoint for uploads, and this app does not currently delete them server-side; use
+the provider's console/API if you need to remove them. Images and documents are sent to the
+configured API endpoint; do not attach sensitive files unless you trust that endpoint.
+
 ## Local mock
 
 `mock/mock_server.py` emulates Chat Completions with streaming, reasoning, web-search events,
-source citations, and the final `server_tool_calls` / `annotations` fields. It is only for
-development and uses obvious example sources.
+source citations, the final `server_tool_calls` / `annotations` fields, and `POST /files` for
+image/document uploads. It returns mock `file-api-...` IDs and recognizes `file` content
+blocks in chat requests. It is only for development and uses obvious example sources.
 
 ```powershell
 python mock\mock_server.py
@@ -165,8 +200,9 @@ emulator host (`127.0.0.1`, `localhost`, `10.0.2.2`).
 - The API key is stored in the app's private `SharedPreferences`; conversations are stored in
   its private files directory. Android cloud backup is disabled.
 - Data is not encrypted at rest by the app beyond Android's per-app sandbox.
-- Messages, history, and any enabled search requests are sent to the configured API endpoint.
-  There is no telemetry.
+- Messages, history, attachments and any enabled search requests are sent to the configured
+  API endpoint. Attachments are copied into app-private storage before upload. There is no
+  telemetry.
 - This is a bring-your-own-key client. Do not embed a real API key in a build or screenshot.
 
 See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md) for details.
@@ -175,10 +211,10 @@ See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md) for details.
 
 ```text
 app/src/main/java/com/litechat/app/
-  data/       Settings, message model, JSON conversation store
-  net/        HttpURLConnection/SSE client and web-tool event parsing
-  ui/         Activity, message bubbles, Markdown rendering, logo
-  util/       Small view/theme helpers
+  data/       Settings, message/attachment models, JSON conversation store
+  net/        HttpURLConnection/SSE client, Files API upload, web-tool parsing
+  ui/         Activity, attachments, message bubbles, Markdown rendering, logo
+  util/       Small view/theme helpers and image thumbnails
 app/src/main/res/
   values/ values-night/ drawable/ mipmap-anydpi*/
 mock/         Local OpenAI-compatible mock server
@@ -189,12 +225,16 @@ screenshots/  Demo screenshots (mock data)
 ## Known limitations
 
 - Unofficial project. DeepSeek model names, API behaviour and branding belong to their owners.
-- No image understanding, voice, file input, or URL-reading UI yet. Web search is the only
-  server-side tool currently exposed.
+- No voice input, camera capture, or URL-reading UI yet. Images and documents are selected
+  through the system picker; web search is the only server-side tool currently exposed.
 - Search results are only available when the provider returns `sources` / `annotations`; the
   model decides whether searching is needed.
 - Token usage is shown only when the API returns a `usage` object. The app does not query
   account balance or calculate the billed amount.
+- Image/file understanding requires a `deepseek-flash`-compatible endpoint with Files API
+  support. Uploaded files are not deleted when local chats are deleted.
+- Multi-modal requests are not sent to lightweight gateways that only proxy chat completions;
+  the Files API endpoint must be reachable at the same base URL.
 - No encryption-at-rest for the API key or local chat history.
 - All message views are kept in memory; very long conversations may use significant memory.
 
@@ -203,11 +243,31 @@ screenshots/  Demo screenshots (mock data)
 - Android 15 (API 35) emulator: onboarding, streaming, stop/retry/regenerate, reasoning,
   web search and deep thinking search, citations, multi-turn history, Markdown/tables/code,
   settings, light/dark mode and restart recovery.
-- Android 16 phone: installed the 1.1.0 build and verified the token usage row and local
-  cumulative statistics against the local mock server.
-- No real DeepSeek API key was used for testing, so real billed usage has not been verified;
-  the client follows the documented OpenAI-compatible `usage` shape and requests
-  `stream_options.include_usage`.
+- Android 16 phone: installed the 1.2.x build and verified image/file selection, previews,
+  Files API upload, `file` content blocks, multi-attachment messages and token usage against
+  the local mock server.
+- 1.2.1 fixes streaming re-renders and scroll fighting during fast replies/search, and
+  replaces the system-style attachment chooser with an in-app bottom sheet. The Android
+  document picker itself is the system SAF UI and cannot be restyled by the app.
+- No real DeepSeek API key was used for testing, so real image/file understanding and billed
+  usage have not been verified. The client follows the documented Files API and
+  OpenAI-compatible `file`/`usage` shapes.
+
+## Changelog
+
+### 1.2.1
+
+- Fixed flicker/jitter while fast responses or web-search status updates stream: the bubble
+  now updates existing content/reasoning/waiting views instead of rebuilding every 70 ms.
+- Debounced auto-scroll and widened the streaming "follow bottom" threshold so content
+  growth does not fight the user's scroll position.
+- Replaced the plain attachment dialog with a bottom sheet for choosing images or files.
+
+### 1.2.0
+
+- Image understanding and document Q&A through the DeepSeek Files API.
+- Local previews and persistent attachment metadata.
+- `file` content blocks in multi-turn chat history.
 
 ## License
 

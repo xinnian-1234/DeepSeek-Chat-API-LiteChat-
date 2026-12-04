@@ -41,6 +41,13 @@ public class MessageBubbleView extends LinearLayout {
     private boolean wasStreaming;
     private LinearLayout reasoningBody;
     private ImageView reasoningChevron;
+    private MarkdownView streamingMarkdown;
+    private TextView reasoningTextView;
+    private TextView waitingTextView;
+    private boolean renderedHasReasoning;
+    private boolean renderedHasContent;
+    private boolean renderedWaiting;
+    private String renderedContent = "";
 
     public MessageBubbleView(Context context, Message message, Listener listener) {
         super(context);
@@ -60,6 +67,13 @@ public class MessageBubbleView extends LinearLayout {
         if (justFinished && reasoningExpanded) {
             reasoningExpanded = false;
         }
+        streamingMarkdown = null;
+        reasoningTextView = null;
+        waitingTextView = null;
+        renderedHasReasoning = false;
+        renderedHasContent = false;
+        renderedWaiting = false;
+        renderedContent = message.content == null ? "" : message.content;
         removeAllViews();
         if (message.isUser()) {
             renderUser();
@@ -207,14 +221,17 @@ public class MessageBubbleView extends LinearLayout {
         boolean streaming = message.isStreaming();
         boolean hasContent = message.content != null && !message.content.trim().isEmpty();
 
+        renderedHasContent = hasContent;
         if (hasContent) {
             MarkdownView markdown = new MarkdownView(context);
             markdown.render(message.content, streaming);
+            streamingMarkdown = markdown;
             addView(markdown, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT));
         }
 
         if (streaming && !hasContent && message.status != Message.STATUS_ERROR) {
+            renderedWaiting = true;
             addWaitingRow();
         }
 
@@ -350,6 +367,8 @@ public class MessageBubbleView extends LinearLayout {
         reasoningBody.setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 12), Ui.dp(context, 11));
         TextView body = new TextView(context);
         body.setText(MarkdownRenderer.inline(context, message.reasoning.trim()));
+        reasoningTextView = body;
+        renderedHasReasoning = true;
         body.setTextSize(13.2f);
         body.setTextColor(context.getColor(R.color.text_secondary));
         body.setIncludeFontPadding(false);
@@ -419,8 +438,63 @@ public class MessageBubbleView extends LinearLayout {
         LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(Ui.dp(context, 34), Ui.dp(context, 18));
         dp.leftMargin = Ui.dp(context, 6);
         row.addView(dots, dp);
+        waitingTextView = tv;
         addView(row, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    /**
+     * Fast path used while a response is streaming. It updates existing text/content views
+     * instead of tearing down and recreating the whole bubble on every SSE delta.
+     *
+     * @return false when the structure changed and a full render is required.
+     */
+    public boolean updateStreaming() {
+        if (!message.isStreaming() || message.status != Message.STATUS_STREAMING
+                || message.hasSources()) {
+            return false;
+        }
+        boolean hasContent = message.content != null && !message.content.trim().isEmpty();
+        boolean hasReasoning = message.hasReasoning();
+        boolean waiting = !hasContent && message.status != Message.STATUS_ERROR;
+        if (hasContent != renderedHasContent || hasReasoning != renderedHasReasoning
+                || waiting != renderedWaiting) {
+            return false;
+        }
+        if (hasReasoning) {
+            if (reasoningTextView == null) {
+                return false;
+            }
+            reasoningTextView.setText(MarkdownRenderer.inline(context, message.reasoning.trim()));
+        }
+        if (waiting) {
+            if (waitingTextView == null) {
+                return false;
+            }
+            waitingTextView.setText(waitingLabel());
+        }
+        if (hasContent) {
+            if (streamingMarkdown == null) {
+                return false;
+            }
+            String content = message.content == null ? "" : message.content;
+            if (!content.equals(renderedContent)) {
+                streamingMarkdown.render(content, true);
+                renderedContent = content;
+            }
+        }
+        return true;
+    }
+
+    private String waitingLabel() {
+        if (message.webSearch) {
+            return message.searchStatus == null || message.searchStatus.isEmpty()
+                    ? "正在联网搜索" : message.searchStatus;
+        }
+        if (message.deepThink) {
+            return message.hasReasoning() ? "正在生成回答" : "正在深度思考";
+        }
+        return "正在思考";
     }
 
     private void addErrorCard() {
