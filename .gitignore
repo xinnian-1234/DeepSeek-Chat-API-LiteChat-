@@ -1,0 +1,22 @@
+# Build output
+build/
+sdk/
+*.apk
+*.apk.idsig
+*.jks
+*.keystore
+*.p12
+*.pem
+private/
+.env
+
+# Local configuration and IDE files
+local.properties
+.idea/
+*.iml
+.gradle/
+.DS_Store
+Thumbs.db
+
+# Test artifacts
+mock/requests.log
