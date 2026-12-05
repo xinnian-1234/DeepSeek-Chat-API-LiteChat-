@@ -60,6 +60,7 @@ import java.io.InputStream;
 import java.net.URL;
 import java.text.NumberFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -70,7 +71,7 @@ import java.util.concurrent.Executors;
  * Designed to feel close to the official mobile chat while staying small and transparent.
  */
 public class MainActivity extends android.app.Activity implements MessageBubbleView.Listener {
-    private static final String VERSION = "1.4.0";
+    private static final String VERSION = "1.5.0";
     private static final int REQ_PICK_IMAGES = 4101;
     private static final int REQ_PICK_FILES = 4102;
     private static final int REQ_EXPORT_MD = 4201;
@@ -155,6 +156,9 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
     private float swipeStartX;
     private float swipeStartY;
     private boolean swipeCandidate;
+    private EditText limitTokensField;
+    private EditText limitCnyField;
+    private CheckBox limitWeeklyBox;
 
     private int insetTop;
     private int barsBottom;
@@ -1628,6 +1632,62 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
         return sum;
     }
 
+    private double[] periodUsage() {
+        Calendar start = Calendar.getInstance();
+        start.set(Calendar.HOUR_OF_DAY, 0);
+        start.set(Calendar.MINUTE, 0);
+        start.set(Calendar.SECOND, 0);
+        start.set(Calendar.MILLISECOND, 0);
+        if (prefs.limitWeekly()) {
+            int day = start.get(Calendar.DAY_OF_WEEK);
+            int back = (day + 5) % 7; // Monday = 0
+            start.add(Calendar.DAY_OF_MONTH, -back);
+        }
+        long since = start.getTimeInMillis();
+        long tokens = 0;
+        double cny = 0;
+        for (Conversation c : store.all()) {
+            for (Message m : c.messages) {
+                if (m.createdAt >= since && Message.ROLE_ASSISTANT.equals(m.role)) {
+                    tokens += m.effectiveTotalTokens();
+                    cny += Pricing.estimateCny(m);
+                }
+            }
+        }
+        return new double[]{tokens, cny};
+    }
+
+    private boolean checkUsageLimit() {
+        long tokenLimit = prefs.limitTokens();
+        double cnyLimit = prefs.limitCny();
+        if (tokenLimit <= 0 && cnyLimit <= 0) {
+            return true;
+        }
+        double[] used = periodUsage();
+        boolean tokensHit = tokenLimit > 0 && used[0] >= tokenLimit;
+        boolean cnyHit = cnyLimit > 0 && used[1] >= cnyLimit;
+        if (!tokensHit && !cnyHit) {
+            return true;
+        }
+        String period = prefs.limitWeekly() ? "本周" : "今日";
+        new AlertDialog.Builder(this)
+                .setTitle("已达到用量上限")
+                .setMessage(period + "已用 " + formatTokens((long) used[0]) + " tokens，估算 "
+                        + Pricing.formatCny(used[1]) + "。\n\n"
+                        + (tokenLimit > 0 ? "Token 上限：" + formatTokens(tokenLimit) + "\n" : "")
+                        + (cnyLimit > 0 ? "人民币上限：" + Pricing.formatCny(cnyLimit) : "")
+                        + "\n\n可以调高上限，或等待下一个统计周期。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("去设置", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        showSettings(false);
+                    }
+                })
+                .show();
+        return false;
+    }
+
     private double costTotal() {
         double sum = 0;
         for (Conversation c : store.all()) {
@@ -1873,6 +1933,9 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
         if (prefs.apiKey().isEmpty()) {
             pendingPrompt = text;
             showSettings(true);
+            return;
+        }
+        if (!checkUsageLimit()) {
             return;
         }
         if (hasAttachments) {
@@ -2183,6 +2246,9 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
 
     private void regenerate(Message old) {
         if (streaming || conversation == null || old == null) {
+            return;
+        }
+        if (!checkUsageLimit()) {
             return;
         }
         int index = conversation.messages.indexOf(old);
@@ -2842,6 +2908,36 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
                     10.5f, col(R.color.text_tertiary), Typeface.NORMAL);
             content.addView(followHelp);
 
+            addSectionLabel(content, "用量限制", dp(18));
+            limitWeeklyBox = new CheckBox(this);
+            limitWeeklyBox.setText("按每周统计（关闭则按每日）");
+            limitWeeklyBox.setTextSize(11.5f);
+            limitWeeklyBox.setTextColor(col(R.color.text_secondary));
+            limitWeeklyBox.setChecked(prefs.limitWeekly());
+            content.addView(limitWeeklyBox);
+            limitTokensField = createInput(prefs.limitTokens() == 0 ? "" :
+                            String.valueOf(prefs.limitTokens()),
+                    "Token 上限，0 或留空表示不限",
+                    android.text.InputType.TYPE_CLASS_NUMBER, false);
+            content.addView(limitTokensField);
+            limitCnyField = createInput(prefs.limitCny() <= 0 ? "" :
+                            String.format(Locale.CHINA, "%.2f", prefs.limitCny()),
+                    "人民币上限（元），留空表示不限",
+                    android.text.InputType.TYPE_CLASS_NUMBER
+                            | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL, false);
+            content.addView(limitCnyField);
+            double[] periodUsage = periodUsage();
+            TextView limitHelp = Ui.text(this,
+                    "当前" + (prefs.limitWeekly() ? "本周" : "今日") + "已用 "
+                            + formatTokens((long) periodUsage[0]) + " tokens · 约 "
+                            + Pricing.formatCny(periodUsage[1])
+                            + "。达到任一上限后会阻止新的请求；仅统计本机保留的对话。",
+                    10.5f, col(R.color.text_tertiary), Typeface.NORMAL);
+            LinearLayout.LayoutParams lhp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lhp.topMargin = dp(5);
+            content.addView(limitHelp, lhp);
+
             addSectionLabel(content, "本地用量", dp(22));
             long currentTokens = store.tokensFor(conversation);
             long allTokens = store.tokensTotal();
@@ -3181,6 +3277,25 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
         if (promptField != null) {
             prefs.setSystemPrompt(promptField.getText().toString());
         }
+        if (limitWeeklyBox != null) {
+            prefs.setLimitWeekly(limitWeeklyBox.isChecked());
+        }
+        if (limitTokensField != null) {
+            try {
+                String v = limitTokensField.getText().toString().trim();
+                prefs.setLimitTokens(v.isEmpty() ? 0 : Long.parseLong(v));
+            } catch (Exception ignored) {
+                prefs.setLimitTokens(0);
+            }
+        }
+        if (limitCnyField != null) {
+            try {
+                String v = limitCnyField.getText().toString().trim();
+                prefs.setLimitCny(v.isEmpty() ? 0 : Double.parseDouble(v));
+            } catch (Exception ignored) {
+                prefs.setLimitCny(0);
+            }
+        }
         prefs.setOnboarded(true);
         refreshApiBanner();
         String pending = pendingPrompt;
@@ -3415,12 +3530,11 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
         if (action == android.view.MotionEvent.ACTION_DOWN) {
             swipeStartX = event.getX();
             swipeStartY = event.getY();
-            swipeCandidate = !drawerOpen && !settingsOpen
-                    && swipeStartX < getResources().getDisplayMetrics().widthPixels * 0.26f;
+            swipeCandidate = !drawerOpen && !settingsOpen;
         } else if (action == android.view.MotionEvent.ACTION_MOVE && swipeCandidate) {
             float dx = event.getX() - swipeStartX;
             float dy = event.getY() - swipeStartY;
-            if (dx > dp(72) && dx > Math.abs(dy) * 1.6f) {
+            if (dx > dp(80) && dx > Math.abs(dy) * 1.6f) {
                 swipeCandidate = false;
                 openDrawer();
             }

@@ -12,6 +12,9 @@ public final class Prefs {
     private static final String KEY_DEEP = "deep_think";
     private static final String KEY_SEARCH = "web_search";
     private static final String KEY_AUTO_FOLLOW = "auto_follow";
+    private static final String KEY_LIMIT_TOKENS = "limit_tokens";
+    private static final String KEY_LIMIT_CNY = "limit_cny";
+    private static final String KEY_LIMIT_WEEKLY = "limit_weekly";
     private static final String KEY_ONBOARDED = "onboarded";
 
     public static final String DEFAULT_BASE = "https://api.deepseek.com";
@@ -79,6 +82,32 @@ public final class Prefs {
 
     public void setAutoFollow(boolean value) {
         sp.edit().putBoolean(KEY_AUTO_FOLLOW, value).apply();
+    }
+
+    public long limitTokens() {
+        return Math.max(0, sp.getLong(KEY_LIMIT_TOKENS, 0));
+    }
+
+    public void setLimitTokens(long value) {
+        sp.edit().putLong(KEY_LIMIT_TOKENS, Math.max(0, value)).apply();
+    }
+
+    public double limitCny() {
+        return Math.max(0, Double.longBitsToDouble(sp.getLong(KEY_LIMIT_CNY,
+                Double.doubleToLongBits(0))));
+    }
+
+    public void setLimitCny(double value) {
+        sp.edit().putLong(KEY_LIMIT_CNY,
+                Double.doubleToLongBits(Math.max(0, value))).apply();
+    }
+
+    public boolean limitWeekly() {
+        return sp.getBoolean(KEY_LIMIT_WEEKLY, false);
+    }
+
+    public void setLimitWeekly(boolean value) {
+        sp.edit().putBoolean(KEY_LIMIT_WEEKLY, value).apply();
     }
 
     public boolean onboarded() {

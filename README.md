@@ -1,355 +1,328 @@
 # LiteChat
 
-A lightweight, unofficial Android client for the DeepSeek API. Native Java on the Android
-framework, with no AndroidX, Compose, networking, or image-loading dependencies.
+一个轻量、非官方的 DeepSeek Android 客户端。使用原生 Java 和 Android Framework，
+不依赖 AndroidX、Compose、第三方网络库或图片加载库。
 
-The app is bring-your-own-key: it contains no API key and talks directly to the API base URL
-you configure. It is **not affiliated with DeepSeek**.
+应用采用“自带 API Key”模式：安装包内不含任何 Key，所有请求直接发送到你配置的
+API 地址。本项目与 DeepSeek 官方无隶属关系。
 
-## Features
+> **源码包说明**
+>
+> 1.5.0 之前的版本尚未保留源码包。当前仓库和发布页只提供 **1.5.0 及之后版本**的源码包；
+> 旧版本 APK 也不再作为源码构建依据。
 
-- Streaming responses over SSE, with stop, retry and regenerate
-- `deepseek-chat`, `deepseek-reasoner`, and `deepseek-flash` for server-side web search
-- Optional web search with search progress and clickable source citations
-- Web search + deep thinking = DeepSeek's deep thinking search
-- Collapsible reasoning content
-- Local conversation history with automatic titles, search sources, and restart recovery
-- Keyword search across local conversation titles, messages and reasoning
-- Swipe right from the left side to open the conversation/history drawer
-- Save the current conversation as a Markdown file via the system document picker
-- Per-answer and local estimated CNY cost (approximate)
-- Optional auto-follow while streaming (off by default)
-- Local HTML preview for fenced `html` code blocks (system WebView)
-- Markdown: headings, emphasis, lists, quotes, tables, links, inline code and fenced code
-- Syntax-highlighted code blocks with a copy button
-- Image understanding and document Q&A through the DeepSeek Files API
-- Attach images (JPEG/PNG/GIF/WebP) and documents (PDF, Word, PowerPoint, text,
-  spreadsheets, ebooks), with local previews and multi-turn context
-- Token usage display: total, input, output and cache-hit tokens per answer
-- Local cumulative usage for the current conversation and all local conversations
-- Custom system prompt, API base URL, API key, and connection test
-- System light/dark theme, edge-to-edge insets, and gesture-navigation support
-- No analytics, ads, or telemetry
+## 功能
 
-## Screenshots
+- SSE 流式回复，支持停止、重试、重新生成
+- `deepseek-chat`、`deepseek-reasoner`、`deepseek-flash`
+- 可选联网搜索，显示搜索进度和可点击来源
+- 联网搜索 + 深度思考 = 深度思考搜索
+- 可折叠的思考过程
+- 本地对话历史、自动标题、重启恢复
+- 本地关键词搜索：标题、消息、思考内容
+- 右滑任意位置打开历史对话抽屉
+- 当前对话导出为 Markdown 文件
+- Token 用量与人民币费用估算
+- 每日/每周 Token 或人民币用量上限
+- 生成时自动跟随开关（默认关闭）
+- 图片识图、PDF/Word/PPT/文本等文件理解
+- 搜索来源折叠
+- HTML 代码块本地预览（系统 WebView）
+- Markdown 标题、列表、引用、表格、链接、行内代码、代码块
+- 代码高亮与复制
+- 深浅色跟随系统、边到边布局、手势导航适配
+- 无广告、无统计、无遥测
 
-| Welcome | Web search |
+## 截图
+
+以下截图使用本地 mock 数据，页面中的来源和回答均为演示内容。
+
+| 欢迎页 | 联网搜索 |
 | --- | --- |
 | ![欢迎页](screenshots/01-welcome-light.png) | ![联网搜索](screenshots/03-search-light.png) |
 
-| Search in dark mode | Deep thinking search |
+| 深色搜索 | 深度思考搜索 |
 | --- | --- |
 | ![深色搜索](screenshots/04-search-dark.png) | ![深度思考搜索](screenshots/06-deep-search-light.png) |
 
-| Token usage on a real device | Attachments on a real device |
+| Token 用量（真机） | 图片/文件附件（真机） |
 | --- | --- |
-| ![用量显示](screenshots/08-usage-phone.png) | ![图片与文件](screenshots/09-attachments-phone.png) |
-| The usage row comes from the API's `usage` object. Settings shows local cumulative totals. | Images and documents are uploaded to the Files API before the chat request. |
+| ![用量](screenshots/08-usage-phone.png) | ![附件](screenshots/09-attachments-phone.png) |
 
-The screenshots use the local mock server. Source titles and answers shown in them are
-fictional demo data.
+| 附件选择面板 | 费用与折叠来源 |
+| --- | --- |
+| ![附件选择](screenshots/10-attachment-sheet.png) | ![费用与来源](screenshots/11-cost-sources-phone.png) |
 
-## Requirements
+| 右滑历史对话（真机） |  |
+| --- | --- |
+| ![右滑历史](screenshots/12-swipe-history-phone.png) |  |
 
-- Android 8.0 (API 26) or newer
-- A DeepSeek API key from <https://platform.deepseek.com/api_keys>, or another
-  OpenAI-compatible endpoint you control
-- Network access to the configured API
+## 下载与安装
 
-The default endpoint is `https://api.deepseek.com`.
+- APK：`LiteChat-1.5.0.apk`
+- 源码包：`LiteChat-1.5.0-source.zip`
 
-## Install
-
-Download or build an APK and install it:
+> 1.5.0 之前的版本未保留源码包；请以 1.5.0 及之后的源码包为准。
 
 ```bash
-adb install -r LiteChat-1.4.0.apk
+adb install -r LiteChat-1.5.0.apk
 ```
 
-The package name is `com.litechat.app`.
+APK 使用独立发布密钥签名。不要把 keystore、密码或 API Key 提交到仓库。
 
-## Build
-
-The project deliberately avoids Gradle and the AndroidX dependency graph. The build script
-uses the Android SDK command-line tools directly:
+## 环境要求
 
 - JDK 17
-- Android SDK with a platform (`android-36` recommended) and build-tools (`36.x` recommended)
-- Python 3 (used only to add `classes.dex` to the APK)
+- Android SDK Platform 36
+- Android Build Tools 36.0.0
+- Windows PowerShell（构建脚本针对 Windows 编写）
 
-Point the script at the SDK and JDK with environment variables or parameters:
+最低 Android 8.0（API 26），目标 API 35。
 
-```powershell
-$env:ANDROID_HOME = 'C:\Android\Sdk'
-$env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-17'
-```
-
-### Local debug build
+## 构建
 
 ```powershell
-.\tools\build.ps1 -DebugSign -Install
+$env:ANDROID_HOME = "C:\Android\Sdk"
+.\tools\build.ps1 -SdkRoot $env:ANDROID_HOME `
+  -JdkHome "C:\Program Files\Eclipse Adoptium\jdk-17"
 ```
 
-This creates a local debug key under `build/` (ignored by git) and installs the APK on a
-connected device. The debug key is only for development.
-
-### Unsigned build
+调试签名构建：
 
 ```powershell
-.\tools\build.ps1
+.\tools\build.ps1 -SdkRoot $env:ANDROID_HOME -JdkHome $jdk -DebugSign
 ```
 
-The output is `build/LiteChat-unsigned.apk`; sign it before distributing.
+输出位于 `build/LiteChat-<版本>.apk`。构建脚本使用
+`aapt2 -> javac -> d8 -> zipalign -> apksigner`，不依赖 Gradle。
 
-### Release build
+未签名构建：
 
-Create a release keystore outside the repository and keep it secret:
+```powershell
+.\tools\build.ps1 -SdkRoot $env:ANDROID_HOME -JdkHome $jdk -Unsigned
+```
+
+## 发布签名
+
+请在仓库外创建并保管 keystore：
 
 ```powershell
 keytool -genkeypair -keystore "$HOME\private\litechat-release.jks" `
   -alias litechat -keyalg RSA -keysize 4096 -validity 10000
 ```
 
-Build with its password supplied through environment variables:
+通过环境变量传入密码：
 
 ```powershell
 $env:LITECHAT_STORE_PASS = '...'
 $env:LITECHAT_KEY_PASS = '...'
-.\tools\build.ps1 -Keystore "$HOME\private\litechat-release.jks" -KeyAlias litechat
+.\tools\build.ps1 -SdkRoot $env:ANDROID_HOME -JdkHome $jdk `
+  -Keystore "$HOME\private\litechat-release.jks" -KeyAlias litechat
 ```
 
-The signed APK is written to `build/LiteChat-<version>.apk`. Never commit the keystore or
-passwords; `.gitignore` excludes `*.jks`, `*.keystore`, `build/` and APK files.
+正式 keystore 和密码绝不能提交到仓库。`.gitignore` 已排除 `*.jks`、`*.keystore`、
+`build/`、APK 和日志。
 
-The build script is written for Windows PowerShell. The source tree itself is plain Java and
-Android resources, so equivalent command-line builds can be run elsewhere with the same SDK
-tools.
+## 联网搜索
 
-## Web search
+在输入框下方开启“联网搜索”后，请求会带上服务端搜索工具声明。搜索由 API 服务端执行，
+应用只负责显示进度、来源和最终回答。搜索来源由 API 返回，未返回时不会伪造。
 
-The search chip sets the model to `deepseek-flash` and declares the server-side
-`deepseek_web_search` tool in the Chat Completions request. Thinking is explicitly disabled
-for normal web search and enabled for deep thinking search. Search and fetching happen on the
-API provider's servers; the app only renders the returned results and citations.
+搜索会按服务商规则计费；2026-11-18 之后，官方服务端搜索/抓取工具调用本身不再单独
+计费，结果会作为上下文 token 计费。具体以官方页面为准：
+<https://api-docs.deepseek.com/guides/web_tools>
 
-The app does not include a search-service API key. Search is provided by the DeepSeek API and
-is subject to its pricing, rate limits, availability and terms. See
-[DeepSeek Web Tools](https://api-docs.deepseek.com/guides/web_tools/).
+## Token 用量
 
-If you distribute a public app or service, review the provider's current terms and safety
-requirements, including content safety checks, before release.
+每条完成回复会显示 API 返回的 usage：
 
-## Token usage
+- 总 tokens
+- 输入 tokens
+- 输出 tokens
+- 缓存命中 tokens（若返回 `prompt_cache_hit_tokens` 或
+  `prompt_tokens_details.cached_tokens`）
 
-Completed answers show the token counts returned by the API:
+设置页的“本地用量”统计当前对话和全部本地对话。删除对话后本地统计会减少。
+请求已启用 `stream_options.include_usage = true`；若兼容网关不返回 usage，
+应用不会显示该行。
 
-- total tokens
-- input (prompt) tokens
-- output (completion) tokens
-- cache-hit input tokens when the provider returns `prompt_cache_hit_tokens`
-  (or OpenAI's `prompt_tokens_details.cached_tokens`)
+## 费用估算
 
-Settings → 本地用量 shows the sum for the current conversation and for all conversations
-stored on this device. Deleting conversations reduces the local total. These figures come
-from API `usage` fields; they are **not** an account balance or a price quote. If an
-OpenAI-compatible gateway omits usage, the row is not shown. Requests set
-`stream_options.include_usage = true`; DeepSeek also includes usage in the final SSE chunk.
+费用按官方美元价和峰谷时段估算，并固定按 **1 USD = 7.2 CNY** 换算：
 
-## Search and export
+- Flash：缓存命中 $0.006 / 未命中 $0.30 / 输出 $1.20（每百万 tokens，峰时）
+- Pro：缓存命中 $0.044 / 未命中 $1.32 / 输出 $3.96
+- 谷时按峰时五折
+- 峰时：工作日 UTC 01:00–04:00、06:00–10:00
 
-The search button in the top bar opens a local keyword search over every conversation
-title, message and reasoning text. Results show a snippet and open the conversation
-directly. Search is entirely on-device; nothing is sent to the API.
+`deepseek-reasoner` 按 Pro 估算，`deepseek-chat` 和 `deepseek-flash` 按 Flash 估算。
 
-Settings → 数据 → 保存当前对话到本地 writes a Markdown file through Android's
-`ACTION_CREATE_DOCUMENT` picker. It includes the title, model, user/assistant messages,
-attachment names, sources and token/cost estimates. The file is written only to the
-location you choose.
+注意：这是估算，不是账单；未计中国法定节假日、文件解析费、汇率波动和官方价格调整。
+官方价格页：<https://api-docs.deepseek.com/quick_start/pricing>
 
-## Cost estimates
+## 用量限制
 
-Completed answers and the "本地用量" section show an estimated CNY cost:
+设置 → 用量限制：
 
-- The table follows the provider's published USD prices for Flash and Pro, including
-  peak/off-peak rates. Peak is 01:00–04:00 and 06:00–10:00 UTC on weekdays.
-- `deepseek-reasoner` is estimated with Pro prices; `deepseek-chat` and `deepseek-flash`
-  with Flash prices.
-- Cached input is billed at the cache-hit rate and the remaining input at the miss rate.
-- A fixed USD/CNY rate of 7.2 is used. Chinese public holidays, file-parsing page charges,
-  exchange-rate changes and provider price changes are **not** included. Treat this as an
-  estimate, not a bill. The current official page is
-  <https://api-docs.deepseek.com/quick_start/pricing>.
+- 选择每日或每周统计
+- Token 上限，0 或留空表示不限
+- 人民币上限，留空表示不限
 
-![费用与折叠来源](screenshots/11-cost-sources-phone.png)
+发送或重新生成前，应用会用本地保留的回复统计当前周期用量；达到任一上限就阻止请求。
+这是本地保护，不是服务商额度：删除对话会降低本地统计；单条正在生成的回复仍可能让
+用量略微超过上限。
 
-By default, LiteChat does not auto-scroll while a response is generating. New lines are
-added below the viewport and you can read at your own pace. Settings → 生成时自动跟随
-turns on an opt-in follow mode; it only follows while the user is not touching the chat,
-and a drag stops it. Scrolling is debounced and only one follow scroll is posted per render,
-so content growth does not fight a held finger.
+## 图片与文件
 
-Swipe right from the left 26% of the screen to open the history/drawer:
+输入框左侧回形针按钮打开附件面板；真正的文件选择使用 Android 系统文件选择器（SAF）。
+单条消息最多 6 个附件。
 
-![右滑历史](screenshots/12-swipe-history-phone.png)
-
-### HTML preview
-
-Fenced code blocks tagged `html`/`htm` have a **预览** action. The HTML is written to the
-app cache and opened in the system WebView, with JavaScript enabled for local preview;
-external links open in the normal browser. The APK stays small because WebView is provided
-by Android, so no separate "extended" build is needed. This is a preview, not a sandboxed
-untrusted-code environment: only preview HTML you trust.
-
-## Images and files
-
-The composer's paperclip button opens an in-app attachment sheet for choosing an image or a
-file; the actual file selection uses Android's system document picker (SAF). Up to six
-attachments can be added to one message.
-
-![附件选择](screenshots/10-attachment-sheet.png)
-
-| Kind | Formats | Upload purpose |
+| 类型 | 支持格式 | 上传 purpose |
 | --- | --- | --- |
-| Image | JPEG, PNG, GIF, WebP | `user_data` |
-| Document | PDF, DOC, DOCX, PPT, PPTX | `rich_layout_recognition` (text + figures) |
-| Text / data | TXT, MD, CSV, JSON, XML, source code | `user_data` |
-| Sheets / ebooks | XLS, XLSX, EPUB, MOBI | `user_data` |
+| 图片 | JPEG、PNG、GIF、WebP | `user_data` |
+| 文档 | PDF、DOC、DOCX、PPT、PPTX | `rich_layout_recognition` |
+| 文本/数据 | TXT、MD、CSV、JSON、XML、源码 | `user_data` |
+| 表格/电子书 | XLS、XLSX、EPUB、MOBI | `user_data` |
 
-Each attachment is copied into the app's private files directory for previews and history,
-then uploaded with `POST /files`. The returned `file_id` is inserted into the user message as
-a `{"type":"file","file_id":"..."}` content block, and the request uses `deepseek-flash`.
-Local copies let sent images and file chips render after a restart. A document is parsed
-during upload, so the first send can take longer; the composer shows an upload/parse status.
+附件会先复制到应用私有目录，再通过 `POST /files` 上传；返回的 `file_id` 会作为
+`{"type":"file","file_id":"..."}` 放进用户消息，使用 `deepseek-flash`。多轮对话会
+继续携带历史 file_id，从而保留图片/文档上下文。
 
-Multi-turn conversations keep the `file_id` blocks in the message history, so follow-up
-questions about the same image or document remain in context and continue to use
-`deepseek-flash`.
+上传的文件会保留在服务商账户中，删除本地对话不会删除服务端文件；本应用目前也不
+提供服务端文件删除入口。不要上传不信任或敏感的文件。
 
-Uploaded files remain in the provider account after a local conversation is deleted. There is
-no download endpoint for uploads, and this app does not currently delete them server-side; use
-the provider's console/API if you need to remove them. Images and documents are sent to the
-configured API endpoint; do not attach sensitive files unless you trust that endpoint.
+## 搜索、导出与历史
 
-## Local mock
+- 顶栏搜索按钮：搜索全部本地对话的标题、消息和思考内容
+- 搜索完全在本地执行，不上传
+- 设置 → 数据 → 保存当前对话到本地：通过系统保存页面导出 Markdown
+- 导出内容包含消息、附件名称、来源、usage 和费用估算
+- 右滑聊天区域任意位置可打开历史抽屉；横向距离约 80dp 触发
 
-`mock/mock_server.py` emulates Chat Completions with streaming, reasoning, web-search events,
-source citations, the final `server_tool_calls` / `annotations` fields, and `POST /files` for
-image/document uploads. It returns mock `file-api-...` IDs and recognizes `file` content
-blocks in chat requests. It is only for development and uses obvious example sources.
+导出是单向 Markdown，不可直接导入恢复；带版本号的 JSON 导入/备份尚未实现。
+
+## 自动跟随与滚动
+
+默认情况下，生成回复时不会自动滚动；内容在下方增长，用户自行滑动阅读。
+
+设置 → 对话偏好 → 生成时自动跟随：
+
+- 默认关闭
+- 仅在用户没有按住屏幕时跟随
+- 用户拖动后立即停止
+- 每次渲染最多提交一次去抖滚动
+
+## HTML 预览
+
+带 `html` / `htm` 标记的代码块会出现“预览”按钮。HTML 会写入应用缓存，并在系统
+WebView 中打开；外部 http(s) 链接交给系统浏览器。
+
+这是本地预览，不是不可信代码沙箱。只预览你信任的 HTML。由于 WebView 由 Android
+系统提供，APK 不需要内置 Chromium，也不存在 100MB 分版问题。
+
+## 本地 mock
+
+`mock/mock_server.py` 模拟 Chat Completions、流式输出、思考、联网搜索事件、来源、
+usage 和 `POST /files` 上传。只用于开发测试。
 
 ```powershell
 python mock\mock_server.py
 adb reverse tcp:8787 tcp:8787
 ```
 
-In the app's settings, set the API base URL to `http://127.0.0.1:8787` and any API key,
-for example `sk-test`. HTTP cleartext is permitted only for loopback and the Android
-emulator host (`127.0.0.1`, `localhost`, `10.0.2.2`).
+在应用设置中把 API 地址改为 `http://127.0.0.1:8787`，Key 可填 `sk-test`。
+HTTP 明文仅允许回环地址和模拟器宿主地址（`127.0.0.1`、`localhost`、`10.0.2.2`）。
 
-## Privacy and security
+## 隐私与安全
 
-- The API key is stored in the app's private `SharedPreferences`; conversations are stored in
-  its private files directory. Android cloud backup is disabled.
-- Data is not encrypted at rest by the app beyond Android's per-app sandbox.
-- Messages, history, attachments and any enabled search requests are sent to the configured
-  API endpoint. Attachments are copied into app-private storage before upload. There is no
-  telemetry.
-- This is a bring-your-own-key client. Do not embed a real API key in a build or screenshot.
+- API Key 保存在应用私有 SharedPreferences
+- 对话和附件副本保存在应用私有目录
+- 已关闭 Android 云备份
+- 数据未额外加密，依赖 Android 应用沙箱
+- 消息、历史、附件和启用的搜索会发送到配置的 API 地址
+- 无统计、广告、崩溃上报或遥测 SDK
+- 不要把真实 API Key 写进安装包、截图或仓库
 
-See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md) for details.
+详见 [PRIVACY.md](PRIVACY.md) 和 [SECURITY.md](SECURITY.md)。
 
-## Project layout
+## 项目结构
 
 ```text
 app/src/main/java/com/litechat/app/
-  data/       Settings, message/attachment models, JSON conversation store
-  net/        HttpURLConnection/SSE client, Files API upload, web-tool parsing
-  ui/         Activity, attachments, message bubbles, Markdown rendering, logo
-  util/       Small view/theme helpers and image thumbnails
+  data/       设置、消息/附件模型、JSON 对话存储
+  net/        HttpURLConnection/SSE、Files API 上传、联网工具解析
+  ui/         主界面、附件、消息气泡、Markdown、HTML 预览
+  util/       主题/视图辅助、缩略图、价格估算
 app/src/main/res/
   values/ values-night/ drawable/ mipmap-anydpi*/
-mock/         Local OpenAI-compatible mock server
-tools/        build.ps1, package_apk.py
-screenshots/  Demo screenshots (mock data)
+mock/         本地 OpenAI 兼容 mock
+tools/        build.ps1、打包脚本
+screenshots/  演示截图（mock 数据）
 ```
 
-## Known limitations
+## 已知限制
 
-- Unofficial project. DeepSeek model names, API behaviour and branding belong to their owners.
-- No voice input, camera capture, or URL-reading UI yet. Images and documents are selected
-  through the system picker; web search is the only server-side tool currently exposed.
-- Search results are only available when the provider returns `sources` / `annotations`; the
-  model decides whether searching is needed. Source cards are collapsed under
-  "参考来源 · N" by default and expand on tap.
-- Token usage is shown only when the API returns a `usage` object. Cost is an estimate and
-  not the billed amount.
-- Conversation import/restore is not implemented; the Markdown export is intentionally
-  one-way and lossy. A versioned JSON backup/import format is future work.
-- No custom file browser. The in-app attachment sheet launches Android SAF; adding a custom
-  browser would require broad media/storage permissions and careful scoped-storage handling.
-- Image/file understanding requires a `deepseek-flash`-compatible endpoint with Files API
-  support. Uploaded files are not deleted when local chats are deleted.
-- Multi-modal requests are not sent to lightweight gateways that only proxy chat completions;
-  the Files API endpoint must be reachable at the same base URL.
-- No encryption-at-rest for the API key or local chat history.
-- All message views are kept in memory; very long conversations may use significant memory.
+- 非官方项目；DeepSeek 名称、模型和品牌归其所有者
+- 不支持语音、相机拍摄、URL 读取；联网搜索是唯一的服务端工具
+- 来源卡片折叠显示，点开后仍跳系统浏览器，没有内置网页阅读器
+- 关键词搜索为内存线性搜索，没有倒排索引/拼音/模糊匹配
+- 没有对话 JSON 导入/恢复；Markdown 导出不可逆
+- 没有自定义文件浏览器，附件选择走 Android SAF
+- 费用为估算，不是账单
+- 用量限制是本地统计，不是服务商侧限制
+- HTML 预览不是安全沙箱
+- 未做 API Key/本地对话的额外加密
+- 长对话会占用较多内存；历史最多保留 80 个对话
 
-## Verification
+## 验证
 
-- Android 15 (API 35) emulator: onboarding, streaming, stop/retry/regenerate, reasoning,
-  web search and deep thinking search, citations, multi-turn history, Markdown/tables/code,
-  settings, light/dark mode and restart recovery.
-- Android 16 phone: installed the 1.4.0 build and verified conversation keyword search,
-  Markdown export, token-cost estimates, collapsed source cards, swipe-to-history,
-  streaming without auto-scroll, image/file attachments and usage against the local mock
-  server.
-- 1.2.1 fixed streaming re-renders and replaced the system-style attachment chooser with
-  an in-app bottom sheet. The Android document picker itself is the system SAF UI and
-  cannot be restyled by the app.
-- No real DeepSeek API key was used for testing, so real image/file understanding and billed
-  usage have not been verified. The client follows the documented Files API and
-  OpenAI-compatible `file`/`usage` shapes.
+- Android 15 模拟器：首次引导、流式输出、停止/重试、深度思考、联网搜索、来源、
+  多轮、Markdown/表格/代码块、深浅色、重启恢复
+- Android 16 真机：搜索、Markdown 导出、费用、折叠来源、右滑历史、附件与
+  Files API 上传、usage、无自动滚动
+- 1.5.0 新增额度限制和全屏右滑手势；已编译安装，额度边界建议用很小的上限实测
+- 测试使用本地 mock 和 `sk-test`，未使用真实 API Key；真实计费/识图/文件解析需
+  用户填入自己的 Key 后验证
 
-## Changelog
+## 更新日志
+
+### 1.5.0
+
+- 每日/每周 Token 或人民币用量上限
+- 右滑手势改为任意位置、按横向距离触发
 
 ### 1.4.0
 
-- Optional "生成时自动跟随" setting (off by default); follows only when the user is not
-  touching the chat, with one debounced scroll per render.
-- Swipe right from the left side to open the conversation/history drawer.
-- HTML preview button for fenced `html`/`htm` code blocks using the system WebView; the
-  APK remains small, so no separate lite/extended split is needed.
-- Import of conversation backups and a custom in-app file browser are not included in this
-  release (see Known limitations).
+- 生成时自动跟随开关（默认关闭）
+- 右滑历史抽屉
+- HTML 代码块预览
 
 ### 1.3.0
 
-- Keyword search over all local conversation titles and message content.
-- Export the current conversation to a Markdown file.
-- Estimated CNY cost per answer and for local conversations, using Flash/Pro peak and
-  off-peak prices (fixed USD/CNY rate).
-- Web-source cards are collapsed under "参考来源 · N" by default.
-- Streaming no longer auto-scrolls; the answer grows below the viewport and the user
-  scrolls when ready. This removes the remaining scroll/jitter loop during fast responses
-  and web-search status updates.
+- 对话关键词搜索
+- 当前对话 Markdown 导出
+- 人民币费用估算
+- 来源卡片折叠
+- 流式生成停止自动滚动
 
 ### 1.2.1
 
-- Fixed flicker/jitter while fast responses or web-search status updates stream: the bubble
-  now updates existing content/reasoning/waiting views instead of rebuilding every 70 ms.
-- Debounced auto-scroll and widened the streaming "follow bottom" threshold so content
-  growth does not fight the user's scroll position.
-- Replaced the plain attachment dialog with a bottom sheet for choosing images or files.
+- 修复流式快速更新抖动
+- 附件选择改为应用内底部面板
 
 ### 1.2.0
 
-- Image understanding and document Q&A through the DeepSeek Files API.
-- Local previews and persistent attachment metadata.
-- `file` content blocks in multi-turn chat history.
+- 识图与文件理解
+- 附件预览、多轮 file_id 上下文
 
-## License
+### 1.1.0
 
-MIT. See [LICENSE](LICENSE).
+- Token 用量显示与本地累计统计
 
-DeepSeek and the DeepSeek name are trademarks of their respective owners. This project is an
-independent, unofficial client; the MIT license does not grant any rights to those marks.
+### 1.0.0
+
+- 首个版本：流式对话、联网搜索、Markdown、深浅色
+
+## 许可证
+
+MIT。详见 [LICENSE](LICENSE)。
