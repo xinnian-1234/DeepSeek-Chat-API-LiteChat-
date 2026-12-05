@@ -15,8 +15,11 @@ you configure. It is **not affiliated with DeepSeek**.
 - Collapsible reasoning content
 - Local conversation history with automatic titles, search sources, and restart recovery
 - Keyword search across local conversation titles, messages and reasoning
+- Swipe right from the left side to open the conversation/history drawer
 - Save the current conversation as a Markdown file via the system document picker
 - Per-answer and local estimated CNY cost (approximate)
+- Optional auto-follow while streaming (off by default)
+- Local HTML preview for fenced `html` code blocks (system WebView)
 - Markdown: headings, emphasis, lists, quotes, tables, links, inline code and fenced code
 - Syntax-highlighted code blocks with a copy button
 - Image understanding and document Q&A through the DeepSeek Files API
@@ -60,7 +63,7 @@ The default endpoint is `https://api.deepseek.com`.
 Download or build an APK and install it:
 
 ```bash
-adb install -r LiteChat-1.3.0.apk
+adb install -r LiteChat-1.4.0.apk
 ```
 
 The package name is `com.litechat.app`.
@@ -179,9 +182,23 @@ Completed answers and the "本地用量" section show an estimated CNY cost:
 
 ![费用与折叠来源](screenshots/11-cost-sources-phone.png)
 
-While a response is generating, LiteChat no longer auto-scrolls. New lines are added below
-the viewport and you can read at your own pace; the down-arrow button jumps to the newest
-content when you want it.
+By default, LiteChat does not auto-scroll while a response is generating. New lines are
+added below the viewport and you can read at your own pace. Settings → 生成时自动跟随
+turns on an opt-in follow mode; it only follows while the user is not touching the chat,
+and a drag stops it. Scrolling is debounced and only one follow scroll is posted per render,
+so content growth does not fight a held finger.
+
+Swipe right from the left 26% of the screen to open the history/drawer:
+
+![右滑历史](screenshots/12-swipe-history-phone.png)
+
+### HTML preview
+
+Fenced code blocks tagged `html`/`htm` have a **预览** action. The HTML is written to the
+app cache and opened in the system WebView, with JavaScript enabled for local preview;
+external links open in the normal browser. The APK stays small because WebView is provided
+by Android, so no separate "extended" build is needed. This is a preview, not a sandboxed
+untrusted-code environment: only preview HTML you trust.
 
 ## Images and files
 
@@ -264,8 +281,12 @@ screenshots/  Demo screenshots (mock data)
 - Search results are only available when the provider returns `sources` / `annotations`; the
   model decides whether searching is needed. Source cards are collapsed under
   "参考来源 · N" by default and expand on tap.
-- Token usage is shown only when the API returns a `usage` object. The app does not query
-  account balance or calculate the billed amount.
+- Token usage is shown only when the API returns a `usage` object. Cost is an estimate and
+  not the billed amount.
+- Conversation import/restore is not implemented; the Markdown export is intentionally
+  one-way and lossy. A versioned JSON backup/import format is future work.
+- No custom file browser. The in-app attachment sheet launches Android SAF; adding a custom
+  browser would require broad media/storage permissions and careful scoped-storage handling.
 - Image/file understanding requires a `deepseek-flash`-compatible endpoint with Files API
   support. Uploaded files are not deleted when local chats are deleted.
 - Multi-modal requests are not sent to lightweight gateways that only proxy chat completions;
@@ -278,9 +299,10 @@ screenshots/  Demo screenshots (mock data)
 - Android 15 (API 35) emulator: onboarding, streaming, stop/retry/regenerate, reasoning,
   web search and deep thinking search, citations, multi-turn history, Markdown/tables/code,
   settings, light/dark mode and restart recovery.
-- Android 16 phone: installed the 1.3.0 build and verified conversation keyword search,
-  Markdown export, token-cost estimates, collapsed source cards, streaming without
-  auto-scroll, image/file attachments and usage against the local mock server.
+- Android 16 phone: installed the 1.4.0 build and verified conversation keyword search,
+  Markdown export, token-cost estimates, collapsed source cards, swipe-to-history,
+  streaming without auto-scroll, image/file attachments and usage against the local mock
+  server.
 - 1.2.1 fixed streaming re-renders and replaced the system-style attachment chooser with
   an in-app bottom sheet. The Android document picker itself is the system SAF UI and
   cannot be restyled by the app.
@@ -289,6 +311,16 @@ screenshots/  Demo screenshots (mock data)
   OpenAI-compatible `file`/`usage` shapes.
 
 ## Changelog
+
+### 1.4.0
+
+- Optional "生成时自动跟随" setting (off by default); follows only when the user is not
+  touching the chat, with one debounced scroll per render.
+- Swipe right from the left side to open the conversation/history drawer.
+- HTML preview button for fenced `html`/`htm` code blocks using the system WebView; the
+  APK remains small, so no separate lite/extended split is needed.
+- Import of conversation backups and a custom in-app file browser are not included in this
+  release (see Known limitations).
 
 ### 1.3.0
 

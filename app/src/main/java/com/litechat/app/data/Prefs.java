@@ -11,6 +11,7 @@ public final class Prefs {
     private static final String KEY_PROMPT = "system_prompt";
     private static final String KEY_DEEP = "deep_think";
     private static final String KEY_SEARCH = "web_search";
+    private static final String KEY_AUTO_FOLLOW = "auto_follow";
     private static final String KEY_ONBOARDED = "onboarded";
 
     public static final String DEFAULT_BASE = "https://api.deepseek.com";
@@ -70,6 +71,14 @@ public final class Prefs {
 
     public void setWebSearch(boolean value) {
         sp.edit().putBoolean(KEY_SEARCH, value).apply();
+    }
+
+    public boolean autoFollow() {
+        return sp.getBoolean(KEY_AUTO_FOLLOW, false);
+    }
+
+    public void setAutoFollow(boolean value) {
+        sp.edit().putBoolean(KEY_AUTO_FOLLOW, value).apply();
     }
 
     public boolean onboarded() {

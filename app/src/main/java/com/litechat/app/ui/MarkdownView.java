@@ -20,6 +20,8 @@ import android.widget.TextView;
 import com.litechat.app.R;
 import com.litechat.app.util.Ui;
 
+import java.io.File;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -350,6 +352,54 @@ public class MarkdownView extends LinearLayout {
         langLabel.setIncludeFontPadding(false);
         header.addView(langLabel, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if ("html".equalsIgnoreCase(lang) || "htm".equalsIgnoreCase(lang)) {
+            LinearLayout preview = new LinearLayout(context);
+            preview.setOrientation(HORIZONTAL);
+            preview.setGravity(Gravity.CENTER_VERTICAL);
+            preview.setPadding(Ui.dp(context, 8), Ui.dp(context, 5), Ui.dp(context, 8), Ui.dp(context, 5));
+            Ui.clickableRound(preview, Color.TRANSPARENT, Ui.dp(context, 7),
+                    Ui.withAlpha(accent, 0.12f));
+            android.widget.ImageView globe = new android.widget.ImageView(context);
+            globe.setImageResource(R.drawable.ic_globe);
+            globe.setColorFilter(accent);
+            preview.addView(globe, new LinearLayout.LayoutParams(Ui.dp(context, 13), Ui.dp(context, 13)));
+            TextView previewLabel = new TextView(context);
+            previewLabel.setText("预览");
+            previewLabel.setTextSize(11.5f);
+            previewLabel.setTextColor(accent);
+            previewLabel.setIncludeFontPadding(false);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            plp.leftMargin = Ui.dp(context, 4);
+            preview.addView(previewLabel, plp);
+            LinearLayout.LayoutParams pvp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            pvp.rightMargin = Ui.dp(context, 4);
+            header.addView(preview, pvp);
+            final String html = code;
+            preview.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    try {
+                        File dir = new File(context.getCacheDir(), "html-preview");
+                        if (!dir.isDirectory() && !dir.mkdirs()) {
+                            throw new java.io.IOException("no cache dir");
+                        }
+                        File out = new File(dir, "preview-" + System.currentTimeMillis() + ".html");
+                        java.io.FileOutputStream fos = new java.io.FileOutputStream(out);
+                        fos.write(html.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        fos.close();
+                        android.content.Intent intent = new android.content.Intent(context,
+                                HtmlPreviewActivity.class);
+                        intent.putExtra("html_path", out.getAbsolutePath());
+                        context.startActivity(intent);
+                    } catch (Exception e) {
+                        Ui.toast(context, "无法打开 HTML 预览");
+                    }
+                }
+            });
+        }
 
         LinearLayout copy = new LinearLayout(context);
         copy.setOrientation(HORIZONTAL);

@@ -32,6 +32,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.animation.DecelerateInterpolator;
 import android.view.inputmethod.EditorInfo;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -69,7 +70,7 @@ import java.util.concurrent.Executors;
  * Designed to feel close to the official mobile chat while staying small and transparent.
  */
 public class MainActivity extends android.app.Activity implements MessageBubbleView.Listener {
-    private static final String VERSION = "1.3.0";
+    private static final String VERSION = "1.4.0";
     private static final int REQ_PICK_IMAGES = 4101;
     private static final int REQ_PICK_FILES = 4102;
     private static final int REQ_EXPORT_MD = 4201;
@@ -90,6 +91,7 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
     private Conversation conversation;
     private boolean deepThink;
     private boolean webSearch;
+    private boolean autoFollow;
     private boolean streaming;
     private boolean autoScroll = true;
     private boolean userTouchingChat;
@@ -150,6 +152,10 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
     private TextView testButton;
     private TextView settingsTitle;
 
+    private float swipeStartX;
+    private float swipeStartY;
+    private boolean swipeCandidate;
+
     private int insetTop;
     private int barsBottom;
     private int imeBottom;
@@ -163,6 +169,7 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
         store.load();
         deepThink = prefs.deepThink();
         webSearch = prefs.webSearch();
+        autoFollow = prefs.autoFollow();
         setupWindow();
         buildUi();
         bindInitialState();
@@ -515,6 +522,9 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
             @Override
             public void onUserTouch(boolean touching) {
                 userTouchingChat = touching;
+                if (!touching) {
+                    updateScrollState();
+                }
             }
         });
         chatScroll.setFillViewport(false);
@@ -2049,9 +2059,11 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
                     streamBubble.render(true);
                 }
             }
-            // Deliberately do not scroll while a response is streaming. The answer grows
-            // below the viewport and the user controls the position. This removes the
-            // "content grows -> auto scrolls one line -> content grows" loop entirely.
+            // Auto-follow is opt-in. When enabled, one debounced scroll is posted after the
+            // incremental render, and never while the user is holding/dragging the list.
+            if (autoFollow && autoScroll && !userTouchingChat) {
+                scrollToBottom(false);
+            }
             updateScrollState();
         }
     };
@@ -2804,6 +2816,32 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
             php.topMargin = dp(5);
             content.addView(promptHelp, php);
 
+            final CheckBox follow = new CheckBox(this);
+            follow.setText("生成时自动跟随");
+            follow.setTextSize(12.5f);
+            follow.setTextColor(col(R.color.text_primary));
+            follow.setChecked(autoFollow);
+            int[][] states = new int[][]{
+                    new int[]{android.R.attr.state_checked},
+                    new int[]{}
+            };
+            follow.setButtonTintList(new android.content.res.ColorStateList(states,
+                    new int[]{col(R.color.accent), col(R.color.text_tertiary)}));
+            follow.setPadding(0, dp(4), 0, 0);
+            follow.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    autoFollow = follow.isChecked();
+                    prefs.setAutoFollow(autoFollow);
+                }
+            });
+            content.addView(follow, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            TextView followHelp = Ui.text(this,
+                    "默认关闭。开启后仅在用户没有按住屏幕时跟随到底部；上滑会停止跟随。",
+                    10.5f, col(R.color.text_tertiary), Typeface.NORMAL);
+            content.addView(followHelp);
+
             addSectionLabel(content, "本地用量", dp(22));
             long currentTokens = store.tokensFor(conversation);
             long allTokens = store.tokensTotal();
@@ -3369,6 +3407,28 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
             }
         }
         super.onDestroy();
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == android.view.MotionEvent.ACTION_DOWN) {
+            swipeStartX = event.getX();
+            swipeStartY = event.getY();
+            swipeCandidate = !drawerOpen && !settingsOpen
+                    && swipeStartX < getResources().getDisplayMetrics().widthPixels * 0.26f;
+        } else if (action == android.view.MotionEvent.ACTION_MOVE && swipeCandidate) {
+            float dx = event.getX() - swipeStartX;
+            float dy = event.getY() - swipeStartY;
+            if (dx > dp(72) && dx > Math.abs(dy) * 1.6f) {
+                swipeCandidate = false;
+                openDrawer();
+            }
+        } else if (action == android.view.MotionEvent.ACTION_UP
+                || action == android.view.MotionEvent.ACTION_CANCEL) {
+            swipeCandidate = false;
+        }
+        return super.dispatchTouchEvent(event);
     }
 
     @Override
