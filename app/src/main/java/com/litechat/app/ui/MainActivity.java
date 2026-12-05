@@ -50,6 +50,7 @@ import com.litechat.app.data.Message;
 import com.litechat.app.data.Prefs;
 import com.litechat.app.net.DeepSeekClient;
 import com.litechat.app.util.ImageUtils;
+import com.litechat.app.util.Pricing;
 import com.litechat.app.util.Ui;
 
 import java.io.File;
@@ -68,9 +69,10 @@ import java.util.concurrent.Executors;
  * Designed to feel close to the official mobile chat while staying small and transparent.
  */
 public class MainActivity extends android.app.Activity implements MessageBubbleView.Listener {
-    private static final String VERSION = "1.2.1";
+    private static final String VERSION = "1.3.0";
     private static final int REQ_PICK_IMAGES = 4101;
     private static final int REQ_PICK_FILES = 4102;
+    private static final int REQ_EXPORT_MD = 4201;
     private static final int MAX_ATTACHMENTS = 6;
     private static final String API_KEY_URL = "https://platform.deepseek.com/api_keys";
 
@@ -98,6 +100,7 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
     private boolean testingConnection;
     private int settingsGeneration;
     private String pendingPrompt;
+    private String pendingExportMarkdown;
     private DeepSeekClient.Call currentCall;
     private Message streamMessage;
     private MessageBubbleView streamBubble;
@@ -307,6 +310,19 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
         np.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
         np.rightMargin = dp(7);
         topBar.addView(newChat, np);
+
+        ImageButton search = Ui.iconButton(this, R.drawable.ic_search,
+                col(R.color.text_primary), "搜索对话");
+        search.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showSearchDialog();
+            }
+        });
+        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(dp(40), dp(40));
+        sp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+        sp.rightMargin = dp(50);
+        topBar.addView(search, sp);
     }
 
     private void buildWelcome() {
@@ -954,6 +970,10 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
         if (resultCode != RESULT_OK || data == null) {
             return;
         }
+        if (requestCode == REQ_EXPORT_MD) {
+            writeExport(data.getData());
+            return;
+        }
         if (requestCode != REQ_PICK_IMAGES && requestCode != REQ_PICK_FILES) {
             return;
         }
@@ -1490,6 +1510,298 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
         closeDrawer();
     }
 
+    private void exportCurrentConversation() {
+        if (conversation == null || conversation.isEmpty()) {
+            Ui.toast(this, "当前没有可导出的对话");
+            return;
+        }
+        pendingExportMarkdown = buildConversationMarkdown(conversation);
+        String title = conversation.title == null || conversation.title.isEmpty()
+                ? "LiteChat 对话" : conversation.title;
+        title = title.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+        if (title.length() > 40) {
+            title = title.substring(0, 40);
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/markdown");
+        intent.putExtra(Intent.EXTRA_TITLE, title + ".md");
+        try {
+            startActivityForResult(intent, REQ_EXPORT_MD);
+        } catch (Exception e) {
+            Ui.toast(this, "无法打开系统保存页面");
+        }
+    }
+
+    private void writeExport(Uri uri) {
+        if (uri == null || pendingExportMarkdown == null) {
+            return;
+        }
+        java.io.OutputStream out = null;
+        try {
+            out = getContentResolver().openOutputStream(uri, "w");
+            if (out == null) {
+                throw new java.io.IOException("no output stream");
+            }
+            out.write(pendingExportMarkdown.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            out.flush();
+            Ui.toast(this, "对话已保存到本地");
+        } catch (Exception e) {
+            Ui.toast(this, "保存失败：" + (e.getMessage() == null ? "无法写入文件" : e.getMessage()));
+        } finally {
+            if (out != null) {
+                try {
+                    out.close();
+                } catch (Exception ignored) {
+                }
+            }
+            pendingExportMarkdown = null;
+        }
+    }
+
+    private String buildConversationMarkdown(Conversation c) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("# ").append(c.title == null || c.title.isEmpty() ? "LiteChat 对话" : c.title)
+                .append("\n\n");
+        sb.append("- 导出时间：").append(new java.text.SimpleDateFormat(
+                "yyyy-MM-dd HH:mm", Locale.CHINA).format(new java.util.Date())).append("\n");
+        sb.append("- 模型：").append(c.model == null ? "" : c.model).append("\n\n");
+        for (Message m : c.messages) {
+            if (m.isUser()) {
+                sb.append("## 用户\n\n");
+                if (m.hasAttachments()) {
+                    for (Attachment a : m.attachments) {
+                        sb.append("- 附件：").append(a.isImage() ? "[图片] " : "[文件] ")
+                                .append(a.displayName).append("\n");
+                    }
+                    sb.append("\n");
+                }
+                if (m.content != null && !m.content.trim().isEmpty()) {
+                    sb.append(m.content.trim()).append("\n\n");
+                }
+            } else {
+                sb.append("## LiteChat\n\n");
+                if (m.content != null && !m.content.trim().isEmpty()) {
+                    sb.append(m.content.trim()).append("\n\n");
+                }
+                if (m.hasSources()) {
+                    sb.append("### 参考来源\n\n");
+                    for (Message.Source source : m.sources) {
+                        sb.append("- [").append(source.title == null ? source.url : source.title)
+                                .append("](").append(source.url).append(")\n");
+                    }
+                    sb.append("\n");
+                }
+                if (m.effectiveTotalTokens() > 0) {
+                    sb.append("> 用量：").append(m.effectiveTotalTokens()).append(" tokens");
+                    double cost = Pricing.estimateCny(m);
+                    if (cost > 0) {
+                        sb.append(" · 估算 ").append(Pricing.formatCny(cost))
+                                .append("（").append(Pricing.rateLabel(m.createdAt, m.model))
+                                .append("）");
+                    }
+                    sb.append("\n\n");
+                }
+            }
+        }
+        return sb.toString();
+    }
+
+    private double costForConversation(Conversation c) {
+        if (c == null) {
+            return 0;
+        }
+        double sum = 0;
+        for (Message m : c.messages) {
+            sum += Pricing.estimateCny(m);
+        }
+        return sum;
+    }
+
+    private double costTotal() {
+        double sum = 0;
+        for (Conversation c : store.all()) {
+            sum += costForConversation(c);
+        }
+        return sum;
+    }
+
+    private void showSearchDialog() {
+        Ui.hideKeyboard(this);
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(col(R.color.bg));
+        root.setPadding(dp(16), insetTop + dp(10), dp(16), barsBottom + dp(8));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = Ui.medium(this, "搜索对话", 20f, col(R.color.text_primary));
+        header.addView(title, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        ImageButton close = Ui.iconButton(this, R.drawable.ic_close,
+                col(R.color.text_secondary), "关闭搜索");
+        close.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        });
+        header.addView(close, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        root.addView(header, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final EditText search = new EditText(this);
+        search.setHint("搜索标题或消息内容");
+        search.setHintTextColor(col(R.color.text_tertiary));
+        search.setTextColor(col(R.color.text_primary));
+        search.setTextSize(15f);
+        search.setSingleLine(true);
+        search.setBackground(Ui.round(col(R.color.surface_alt), dp(13)));
+        search.setPadding(dp(14), dp(10), dp(14), dp(10));
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sp.topMargin = dp(14);
+        root.addView(search, sp);
+
+        final LinearLayout results = new LinearLayout(this);
+        results.setOrientation(LinearLayout.VERTICAL);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(results, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        rp.topMargin = dp(8);
+        root.addView(scroll, rp);
+
+        search.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                refreshSearchResults(s.toString(), results, dialog);
+            }
+        });
+        refreshSearchResults("", results, dialog);
+
+        dialog.setContentView(root);
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(col(R.color.bg)));
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT);
+            window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                    | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        }
+        dialog.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(android.content.DialogInterface d) {
+                Ui.hideKeyboard(MainActivity.this);
+            }
+        });
+        dialog.show();
+        search.requestFocus();
+    }
+
+    private void refreshSearchResults(String rawQuery, LinearLayout results, final Dialog dialog) {
+        results.removeAllViews();
+        String query = rawQuery == null ? "" : rawQuery.trim().toLowerCase(Locale.ROOT);
+        if (query.isEmpty()) {
+            TextView hint = Ui.text(this, "输入关键词，搜索所有本地对话的标题和消息内容。",
+                    12.5f, col(R.color.text_tertiary), Typeface.NORMAL);
+            hint.setPadding(dp(4), dp(12), dp(4), dp(12));
+            results.addView(hint);
+            return;
+        }
+        int count = 0;
+        for (final Conversation c : new ArrayList<>(store.all())) {
+            String title = c.title == null || c.title.isEmpty() ? "新对话" : c.title;
+            String snippet = null;
+            if (title.toLowerCase(Locale.ROOT).contains(query)) {
+                snippet = title;
+            } else {
+                for (Message m : c.messages) {
+                    String source = m.content;
+                    if (Message.ROLE_ASSISTANT.equals(m.role)
+                            && (source == null || source.isEmpty())) {
+                        source = m.reasoning;
+                    }
+                    if (source != null && source.toLowerCase(Locale.ROOT).contains(query)) {
+                        snippet = searchSnippet(source, query);
+                        break;
+                    }
+                }
+            }
+            if (snippet == null) {
+                continue;
+            }
+            count++;
+            if (count > 50) {
+                break;
+            }
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            Ui.clickableRound(row, col(R.color.surface_alt), dp(11),
+                    Ui.withAlpha(col(R.color.text_secondary), 0.08f));
+            TextView titleView = Ui.medium(this, title, 13f, col(R.color.text_primary));
+            titleView.setSingleLine(true);
+            titleView.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(titleView);
+            TextView snippetView = Ui.text(this, snippet, 11.5f,
+                    col(R.color.text_secondary), Typeface.NORMAL);
+            snippetView.setMaxLines(2);
+            snippetView.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams snp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            snp.topMargin = dp(3);
+            row.addView(snippetView, snp);
+            TextView meta = Ui.text(this, c.messages.size() + " 条 · "
+                            + Ui.compactTime(c.updatedAt), 10f,
+                    col(R.color.text_tertiary), Typeface.NORMAL);
+            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mp.topMargin = dp(3);
+            row.addView(meta, mp);
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    dialog.dismiss();
+                    openConversation(c, true);
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = dp(7);
+            results.addView(row, lp);
+        }
+        if (count == 0) {
+            TextView empty = Ui.text(this, "没有找到包含「" + rawQuery.trim() + "」的对话。",
+                    12.5f, col(R.color.text_tertiary), Typeface.NORMAL);
+            empty.setPadding(dp(4), dp(16), dp(4), dp(16));
+            results.addView(empty);
+        }
+    }
+
+    private String searchSnippet(String text, String query) {
+        String lower = text.toLowerCase(Locale.ROOT);
+        int index = lower.indexOf(query);
+        if (index < 0) {
+            return Ui.oneLine(text, 80);
+        }
+        int start = Math.max(0, index - 28);
+        int end = Math.min(text.length(), index + query.length() + 72);
+        String snippet = text.substring(start, end).replace('\n', ' ').replace('\r', ' ');
+        return (start > 0 ? "…" : "") + snippet + (end < text.length() ? "…" : "");
+    }
+
     private void renderConversation() {
         if (conversation == null || conversation.isEmpty()) {
             showWelcome();
@@ -1694,9 +2006,7 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
                         }
                         updateComposerState();
                         refreshThinkingChip();
-                        if (autoScroll) {
-                            scrollToBottom(false);
-                        }
+                        updateScrollState();
                         rebuildDrawerIfOpen();
                     }
 
@@ -1721,9 +2031,7 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
                         }
                         updateComposerState();
                         refreshThinkingChip();
-                        if (autoScroll) {
-                            scrollToBottom(false);
-                        }
+                        updateScrollState();
                         rebuildDrawerIfOpen();
                     }
                 });
@@ -1741,9 +2049,10 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
                     streamBubble.render(true);
                 }
             }
-            if (autoScroll) {
-                scrollToBottom(false);
-            }
+            // Deliberately do not scroll while a response is streaming. The answer grows
+            // below the viewport and the user controls the position. This removes the
+            // "content grows -> auto scrolls one line -> content grows" loop entirely.
+            updateScrollState();
         }
     };
 
@@ -2498,12 +2807,17 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
             addSectionLabel(content, "本地用量", dp(22));
             long currentTokens = store.tokensFor(conversation);
             long allTokens = store.tokensTotal();
+            double currentCost = costForConversation(conversation);
+            double allCost = costTotal();
             content.addView(Ui.label(this,
-                    "当前对话：" + formatTokens(currentTokens) + " tokens\n"
-                            + "全部本地对话：" + formatTokens(allTokens) + " tokens",
+                    "当前对话：" + formatTokens(currentTokens) + " tokens · 约 "
+                            + Pricing.formatCny(currentCost) + "\n"
+                            + "全部本地对话：" + formatTokens(allTokens) + " tokens · 约 "
+                            + Pricing.formatCny(allCost),
                     11.5f, col(R.color.text_secondary)));
             TextView usageHelp = Ui.text(this,
-                    "按 API 返回的 usage 累计，仅统计本机保留的对话；删除对话后会相应减少。",
+                    "按 API 返回的 usage 累计；费用按官方美元价 × 7.2 估算（Flash/Pro 峰谷价），"
+                            + "不含文件解析费和汇率波动。删除对话后会相应减少。",
                     10.5f, col(R.color.text_tertiary), Typeface.NORMAL);
             LinearLayout.LayoutParams uhp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -2511,6 +2825,41 @@ public class MainActivity extends android.app.Activity implements MessageBubbleV
             content.addView(usageHelp, uhp);
 
             addSectionLabel(content, "数据", dp(22));
+            LinearLayout exportRow = new LinearLayout(this);
+            exportRow.setOrientation(LinearLayout.HORIZONTAL);
+            exportRow.setGravity(Gravity.CENTER_VERTICAL);
+            exportRow.setPadding(dp(12), dp(10), dp(12), dp(10));
+            Ui.clickableRound(exportRow, col(R.color.surface_alt), dp(10),
+                    Ui.withAlpha(col(R.color.accent), 0.08f));
+            ImageView exportIcon = new ImageView(this);
+            exportIcon.setImageResource(R.drawable.ic_file);
+            exportIcon.setColorFilter(col(R.color.accent));
+            exportRow.addView(exportIcon, new LinearLayout.LayoutParams(dp(15), dp(15)));
+            LinearLayout exportTexts = new LinearLayout(this);
+            exportTexts.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams etp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            etp.leftMargin = dp(8);
+            exportRow.addView(exportTexts, etp);
+            exportTexts.addView(Ui.medium(this, "保存当前对话到本地", 12.5f,
+                    col(R.color.text_primary)));
+            TextView exportSub = Ui.text(this, "Markdown 文件 · 通过系统文件选择器保存",
+                    10f, col(R.color.text_tertiary), Typeface.NORMAL);
+            LinearLayout.LayoutParams esp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            esp.topMargin = dp(2);
+            exportTexts.addView(exportSub, esp);
+            exportRow.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    exportCurrentConversation();
+                }
+            });
+            content.addView(exportRow, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            View exportGap = new View(this);
+            content.addView(exportGap, new LinearLayout.LayoutParams(1, dp(8)));
+
             LinearLayout clearRow = new LinearLayout(this);
             clearRow.setOrientation(LinearLayout.HORIZONTAL);
             clearRow.setGravity(Gravity.CENTER_VERTICAL);

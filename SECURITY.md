@@ -20,3 +20,8 @@ This app is a bring-your-own-key client. API keys are stored in the app's privat
 SharedPreferences and are only sent to the configured API base URL as an
 `Authorization: Bearer` header. Do not bundle a key in an APK or publish one in a
 screenshot.
+
+Attachments are selected through the system document picker, copied into app-private
+storage, and uploaded to the configured base URL's Files API. The app does not parse
+documents locally; parsing is performed by the provider. Only attach files you are willing
+to send to that provider. Uploaded files remain in the provider account until removed there.

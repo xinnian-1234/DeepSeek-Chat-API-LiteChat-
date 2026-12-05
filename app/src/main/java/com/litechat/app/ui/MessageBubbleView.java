@@ -18,6 +18,7 @@ import com.litechat.app.R;
 import com.litechat.app.data.Attachment;
 import com.litechat.app.data.Message;
 import com.litechat.app.util.ImageUtils;
+import com.litechat.app.util.Pricing;
 import com.litechat.app.util.Ui;
 
 import java.io.File;
@@ -39,6 +40,7 @@ public class MessageBubbleView extends LinearLayout {
     private final Context context;
     private boolean reasoningExpanded;
     private boolean wasStreaming;
+    private boolean sourcesExpanded;
     private LinearLayout reasoningBody;
     private ImageView reasoningChevron;
     private MarkdownView streamingMarkdown;
@@ -576,6 +578,11 @@ public class MessageBubbleView extends LinearLayout {
                 text += " · 缓存命中 " + formatTokens(cached);
             }
         }
+        double cny = Pricing.estimateCny(message);
+        if (cny > 0) {
+            text += "\n估算 " + Pricing.formatCny(cny)
+                    + " · " + Pricing.rateLabel(message.createdAt, message.model);
+        }
         TextView info = Ui.text(context, text, 10.5f,
                 context.getColor(R.color.text_tertiary), Typeface.NORMAL);
         info.setLineSpacing(Ui.dp(context, 2), 1f);
@@ -610,13 +617,35 @@ public class MessageBubbleView extends LinearLayout {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tp.leftMargin = Ui.dp(context, 5);
         heading.addView(title, tp);
+        View spacer = new View(context);
+        heading.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+        final ImageView chevron = new ImageView(context);
+        chevron.setImageResource(sourcesExpanded
+                ? R.drawable.ic_chevron_down : R.drawable.ic_chevron_right);
+        chevron.setColorFilter(context.getColor(R.color.text_tertiary));
+        heading.addView(chevron, new LinearLayout.LayoutParams(Ui.dp(context, 14),
+                Ui.dp(context, 14)));
+        heading.setClickable(true);
+        heading.setFocusable(true);
+        Ui.rippleOverlay(heading, Ui.dp(context, 7),
+                Ui.withAlpha(context.getColor(R.color.text_secondary), 0.08f));
         LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         hp.topMargin = Ui.dp(context, 7);
         hp.bottomMargin = Ui.dp(context, 6);
         addView(heading, hp);
 
-        LinearLayout card = new LinearLayout(context);
+        final LinearLayout card = new LinearLayout(context);
+        card.setVisibility(sourcesExpanded ? VISIBLE : GONE);
+        heading.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sourcesExpanded = !sourcesExpanded;
+                card.setVisibility(sourcesExpanded ? VISIBLE : GONE);
+                chevron.setImageResource(sourcesExpanded
+                        ? R.drawable.ic_chevron_down : R.drawable.ic_chevron_right);
+            }
+        });
         card.setOrientation(VERTICAL);
         card.setBackground(Ui.round(context.getColor(R.color.surface), Ui.dp(context, 12),
                 context.getColor(R.color.border), Math.max(1, Ui.dp(context, 0.7f))));

@@ -14,6 +14,9 @@ you configure. It is **not affiliated with DeepSeek**.
 - Web search + deep thinking = DeepSeek's deep thinking search
 - Collapsible reasoning content
 - Local conversation history with automatic titles, search sources, and restart recovery
+- Keyword search across local conversation titles, messages and reasoning
+- Save the current conversation as a Markdown file via the system document picker
+- Per-answer and local estimated CNY cost (approximate)
 - Markdown: headings, emphasis, lists, quotes, tables, links, inline code and fenced code
 - Syntax-highlighted code blocks with a copy button
 - Image understanding and document Q&A through the DeepSeek Files API
@@ -57,7 +60,7 @@ The default endpoint is `https://api.deepseek.com`.
 Download or build an APK and install it:
 
 ```bash
-adb install -r LiteChat-1.2.1.apk
+adb install -r LiteChat-1.3.0.apk
 ```
 
 The package name is `com.litechat.app`.
@@ -149,6 +152,37 @@ from API `usage` fields; they are **not** an account balance or a price quote. I
 OpenAI-compatible gateway omits usage, the row is not shown. Requests set
 `stream_options.include_usage = true`; DeepSeek also includes usage in the final SSE chunk.
 
+## Search and export
+
+The search button in the top bar opens a local keyword search over every conversation
+title, message and reasoning text. Results show a snippet and open the conversation
+directly. Search is entirely on-device; nothing is sent to the API.
+
+Settings → 数据 → 保存当前对话到本地 writes a Markdown file through Android's
+`ACTION_CREATE_DOCUMENT` picker. It includes the title, model, user/assistant messages,
+attachment names, sources and token/cost estimates. The file is written only to the
+location you choose.
+
+## Cost estimates
+
+Completed answers and the "本地用量" section show an estimated CNY cost:
+
+- The table follows the provider's published USD prices for Flash and Pro, including
+  peak/off-peak rates. Peak is 01:00–04:00 and 06:00–10:00 UTC on weekdays.
+- `deepseek-reasoner` is estimated with Pro prices; `deepseek-chat` and `deepseek-flash`
+  with Flash prices.
+- Cached input is billed at the cache-hit rate and the remaining input at the miss rate.
+- A fixed USD/CNY rate of 7.2 is used. Chinese public holidays, file-parsing page charges,
+  exchange-rate changes and provider price changes are **not** included. Treat this as an
+  estimate, not a bill. The current official page is
+  <https://api-docs.deepseek.com/quick_start/pricing>.
+
+![费用与折叠来源](screenshots/11-cost-sources-phone.png)
+
+While a response is generating, LiteChat no longer auto-scrolls. New lines are added below
+the viewport and you can read at your own pace; the down-arrow button jumps to the newest
+content when you want it.
+
 ## Images and files
 
 The composer's paperclip button opens an in-app attachment sheet for choosing an image or a
@@ -228,7 +262,8 @@ screenshots/  Demo screenshots (mock data)
 - No voice input, camera capture, or URL-reading UI yet. Images and documents are selected
   through the system picker; web search is the only server-side tool currently exposed.
 - Search results are only available when the provider returns `sources` / `annotations`; the
-  model decides whether searching is needed.
+  model decides whether searching is needed. Source cards are collapsed under
+  "参考来源 · N" by default and expand on tap.
 - Token usage is shown only when the API returns a `usage` object. The app does not query
   account balance or calculate the billed amount.
 - Image/file understanding requires a `deepseek-flash`-compatible endpoint with Files API
@@ -243,17 +278,28 @@ screenshots/  Demo screenshots (mock data)
 - Android 15 (API 35) emulator: onboarding, streaming, stop/retry/regenerate, reasoning,
   web search and deep thinking search, citations, multi-turn history, Markdown/tables/code,
   settings, light/dark mode and restart recovery.
-- Android 16 phone: installed the 1.2.x build and verified image/file selection, previews,
-  Files API upload, `file` content blocks, multi-attachment messages and token usage against
-  the local mock server.
-- 1.2.1 fixes streaming re-renders and scroll fighting during fast replies/search, and
-  replaces the system-style attachment chooser with an in-app bottom sheet. The Android
-  document picker itself is the system SAF UI and cannot be restyled by the app.
+- Android 16 phone: installed the 1.3.0 build and verified conversation keyword search,
+  Markdown export, token-cost estimates, collapsed source cards, streaming without
+  auto-scroll, image/file attachments and usage against the local mock server.
+- 1.2.1 fixed streaming re-renders and replaced the system-style attachment chooser with
+  an in-app bottom sheet. The Android document picker itself is the system SAF UI and
+  cannot be restyled by the app.
 - No real DeepSeek API key was used for testing, so real image/file understanding and billed
   usage have not been verified. The client follows the documented Files API and
   OpenAI-compatible `file`/`usage` shapes.
 
 ## Changelog
+
+### 1.3.0
+
+- Keyword search over all local conversation titles and message content.
+- Export the current conversation to a Markdown file.
+- Estimated CNY cost per answer and for local conversations, using Flash/Pro peak and
+  off-peak prices (fixed USD/CNY rate).
+- Web-source cards are collapsed under "参考来源 · N" by default.
+- Streaming no longer auto-scrolls; the answer grows below the viewport and the user
+  scrolls when ready. This removes the remaining scroll/jitter loop during fast responses
+  and web-search status updates.
 
 ### 1.2.1
 
